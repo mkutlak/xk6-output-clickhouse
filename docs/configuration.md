@@ -120,7 +120,9 @@ and never writes the same sample twice. Failures can still lose samples:
   kept in memory (`bufferMaxSamples` cap, `bufferDropPolicy` on overflow) and
   retried first next flush; with `bufferEnabled=false` it's dropped
   immediately. Flushes run one at a time, so a slow one just delays the next
-  tick rather than overlapping it. `Stop()` gives buffered samples one more
+  tick rather than overlapping it. Each insert attempt is limited to 30
+  seconds, so a server that stops answering fails the attempt instead of
+  stalling the output. `Stop()` gives buffered samples one more
   drain attempt with a fresh 30-second deadline; anything still undrained is
   dropped.
 

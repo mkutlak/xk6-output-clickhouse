@@ -104,6 +104,7 @@ k6 samples → AddMetricSamples (k6's output.SampleBuffer) → PeriodicFlusher c
 - **No object pooling** — `TagSet.Map()` already returns a fresh map per sample; rows are plain slices allocated per flush
 - **Commit errors are ambiguous, not retried** — delivery is at-most-once: a batch is never re-sent, so it can never be duplicated, but an ambiguous `Commit()` failure can lose that whole batch rather than risk inserting it twice
 - **`isRetryableError` has a narrow scope** — only `io.EOF`/`io.ErrUnexpectedEOF`, `driver.ErrBadConn` (stale pooled connection), `net.Error`, and a few message substrings (connection refused/reset, i/o timeout, no such host, network unreachable, broken pipe) are retried; any other pre-commit error (e.g. a bad query) skips retry immediately but is still buffered like any other flush failure
+- **Every insert attempt has a 30s deadline** (`insertTimeout`, set in `insertRows`) — without a context deadline clickhouse-go waits 5 minutes on a read and sets no write deadline, so a hung server would stall flushes and `Stop`; the limit is per attempt, so each retry gets the full budget
 - **Samples are converted once per flush** — only the database write (`insertRows`) is retried; a converted row is never re-converted
 - **`BufferMaxSamples` counts samples**, not bytes; `bound()` drops the oldest or newest samples per `BufferDropPolicy` once the pending buffer exceeds the limit
 
