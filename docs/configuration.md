@@ -111,7 +111,10 @@ and never writes the same sample twice. Failures can still lose samples:
 - Retryable failures (connection refused/reset, timeouts, EOF, network
   errors) occur before `Commit` ships anything, so retrying is safe. They
   get exponential backoff up to `retryAttempts`; one failed row aborts the
-  whole batch, retried as a unit.
+  whole batch, retried as a unit. A row the driver rejects outright (only
+  possible with a custom schema or a table that does not match the schema) is
+  dropped on its own and counted in `droppedSamples`; the rest of the batch is
+  retried on the next flush.
 - Commit errors are ambiguous (the batch may already be persisted
   server-side), so they're never retried or re-buffered — the batch is
   dropped rather than risk a duplicate.

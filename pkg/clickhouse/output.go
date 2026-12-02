@@ -29,6 +29,16 @@ type commitError struct{ err error }
 func (e *commitError) Error() string { return "commit error: " + e.err.Error() }
 func (e *commitError) Unwrap() error { return e.err }
 
+// rowError wraps the error of appending one row to the batch, and records which
+// row it was. Retrying cannot fix a row the driver rejects outright, so write drops it.
+type rowError struct {
+	index int
+	err   error
+}
+
+func (e *rowError) Error() string { return "failed to insert sample: " + e.err.Error() }
+func (e *rowError) Unwrap() error { return e.err }
+
 // isCommitError reports whether err is (or wraps) a commitError.
 func isCommitError(err error) bool {
 	_, ok := errors.AsType[*commitError](err)
@@ -421,6 +431,7 @@ func (o *clickhouseOutput) write(ctx context.Context, samples []metrics.Sample) 
 
 	attempts := o.config.RetryAttempts + 1 // the initial attempt plus retries
 	first := true
+	var lastErr error
 	err := retry.Do(
 		func() error {
 			// Count retries as they run: OnRetry fires before the backoff
@@ -433,6 +444,7 @@ func (o *clickhouseOutput) write(ctx context.Context, samples []metrics.Sample) 
 			if err != nil {
 				o.stats.insertErrors++
 			}
+			lastErr = err
 			return err
 		},
 		retry.Attempts(attempts),
@@ -453,6 +465,14 @@ func (o *clickhouseOutput) write(ctx context.Context, samples []metrics.Sample) 
 			}).Warn("Flush failed, retrying")
 		}),
 	)
+
+	// err aggregates every attempt, so only the last attempt's error says
+	// whether the row is hopeless. Drop that row; the rest is retried next flush.
+	if rowErr, isRow := errors.AsType[*rowError](lastErr); isRow && err != nil && !isRetryableError(lastErr) {
+		ok = slices.Delete(ok, rowErr.index, rowErr.index+1)
+		o.stats.dropped++
+		o.logger.WithError(lastErr).Warn("Driver rejected a sample, dropping it")
+	}
 	return ok, err
 }
 
@@ -507,9 +527,9 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	}()
 
 	// Abort the whole batch on the first error; the deferred Rollback cleans up.
-	for _, row := range rows {
+	for i, row := range rows {
 		if _, err := stmt.ExecContext(ctx, row...); err != nil {
-			return fmt.Errorf("failed to insert sample: %w", err)
+			return &rowError{index: i, err: err}
 		}
 	}
 
