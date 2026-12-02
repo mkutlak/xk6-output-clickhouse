@@ -1,3 +1,14 @@
+## [0.7.1](https://github.com/mkutlak/xk6-output-clickhouse/compare/v0.7.0...v0.7.1) (2026-12-02)
+
+### Bug Fixes
+
+* **deps:** bump go.k6.io/k6/v2 from 2.3.0 to 2.4.0 ([#57](https://github.com/mkutlak/xk6-output-clickhouse/issues/57)) ([e59dce1](https://github.com/mkutlak/xk6-output-clickhouse/commit/e59dce1cff7be0493de90c4ce9a7d07739e07532))
+
+### Documentation
+
+* add security policy ([a9fc7e6](https://github.com/mkutlak/xk6-output-clickhouse/commit/a9fc7e6d989a01fd924161a18a8ace00d813b8eb))
+* **claude:** drop unverified Dependabot claim from toolchain gotcha ([d4f8485](https://github.com/mkutlak/xk6-output-clickhouse/commit/d4f8485c7e07506ce9e333cbe9abcc14bc4a9870))
+
 ## [0.7.0](https://github.com/mkutlak/xk6-output-clickhouse/compare/v0.6.2...v0.7.0) (2026-09-25)
 
 ### ⚠ BREAKING CHANGES
