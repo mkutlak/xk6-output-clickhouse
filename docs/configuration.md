@@ -132,8 +132,12 @@ and never writes the same sample twice. Failures can still lose samples:
 
 At `Stop()` the output logs one summary line (`ClickHouse output stopped`)
 with cumulative counters `samplesProcessed`, `convertErrors`, `insertErrors`,
-`retryAttempts`, `flushFailures`, `droppedSamples` — at `Warn` if anything
-was dropped or failed, `Info` otherwise. Retry/buffer/drop events are also
-logged as they happen (enable debug logging for per-flush detail). None of
-this is exposed as k6 metrics; watch the logs, or increase
+`retryAttempts`, `flushFailures`, `droppedSamples`, `uncommittedSamples` — at
+`Warn` if anything was dropped, uncommitted or failed, `Info` otherwise.
+`samplesProcessed` counts samples in batches whose commit succeeded;
+`uncommittedSamples` counts samples in batches whose commit failed, which may
+or may not have been stored; `insertErrors` counts failed insert attempts,
+retries included. Retry/buffer/drop events are also logged as they happen
+(enable debug logging for per-flush detail). None of this is exposed as k6
+metrics; watch the logs, or increase
 `bufferMaxSamples`/`pushInterval` if `flushFailures`/`droppedSamples` climb.

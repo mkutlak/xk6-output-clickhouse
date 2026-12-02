@@ -70,9 +70,11 @@ type clickhouseOutput struct {
 	pending []metrics.Sample
 
 	// stats are written only by the flusher goroutine, and read by Stop
-	// after the flusher has stopped.
+	// after the flusher has stopped. written counts samples in batches whose
+	// commit succeeded; uncommitted, samples in batches whose commit failed (they
+	// may be stored); insertErrors, failed insert attempts, retries included.
 	stats struct {
-		written, convertErrors, insertErrors, retries, flushFailures, dropped uint64
+		written, uncommitted, convertErrors, insertErrors, retries, flushFailures, dropped uint64
 	}
 }
 
@@ -262,7 +264,8 @@ func (o *clickhouseOutput) stop() {
 			o.logger.WithField("flushedSamples", len(kept)).Info("Successfully drained pending samples")
 		case isCommitError(err):
 			// Commit errors are ambiguous — the server may already hold the data.
-			// Don't count them as dropped (mirrors flush()).
+			// Count them as uncommitted, not dropped (mirrors flush()).
+			o.stats.uncommitted += uint64(len(kept))
 			o.logger.WithError(err).WithField("samples", len(kept)).Warn("Commit error during shutdown drain (data may already be persisted)")
 		default:
 			o.stats.dropped += uint64(len(kept))
@@ -276,14 +279,15 @@ func (o *clickhouseOutput) stop() {
 
 	s := o.stats
 	log := o.logger.WithFields(logrus.Fields{
-		"samplesProcessed": s.written,
-		"convertErrors":    s.convertErrors,
-		"insertErrors":     s.insertErrors,
-		"retryAttempts":    s.retries,
-		"flushFailures":    s.flushFailures,
-		"droppedSamples":   s.dropped,
+		"samplesProcessed":   s.written,
+		"convertErrors":      s.convertErrors,
+		"insertErrors":       s.insertErrors,
+		"retryAttempts":      s.retries,
+		"flushFailures":      s.flushFailures,
+		"droppedSamples":     s.dropped,
+		"uncommittedSamples": s.uncommitted,
 	})
-	if s.dropped > 0 || s.convertErrors > 0 || s.flushFailures > 0 {
+	if s.dropped > 0 || s.uncommitted > 0 || s.convertErrors > 0 || s.flushFailures > 0 {
 		log.Warn("ClickHouse output stopped")
 	} else {
 		log.Info("ClickHouse output stopped")
@@ -366,6 +370,7 @@ func (o *clickhouseOutput) flush() {
 	case isCommitError(err):
 		// Commit errors are ambiguous — data may already be persisted.
 		// Do NOT buffer these samples to avoid duplication on next flush.
+		o.stats.uncommitted += uint64(len(kept))
 		log.WithField("samples", len(kept)).Warn("Flush commit failed (data may already be persisted), not buffering samples")
 	case !o.config.BufferEnabled:
 		o.stats.dropped += uint64(len(kept))
@@ -424,7 +429,11 @@ func (o *clickhouseOutput) write(ctx context.Context, samples []metrics.Sample) 
 				o.stats.retries++
 			}
 			first = false
-			return o.insertRows(ctx, rows)
+			err := o.insertRows(ctx, rows)
+			if err != nil {
+				o.stats.insertErrors++
+			}
+			return err
 		},
 		retry.Attempts(attempts),
 		retry.Delay(o.config.RetryDelay),
@@ -500,7 +509,6 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	// Abort the whole batch on the first error; the deferred Rollback cleans up.
 	for _, row := range rows {
 		if _, err := stmt.ExecContext(ctx, row...); err != nil {
-			o.stats.insertErrors++
 			return fmt.Errorf("failed to insert sample: %w", err)
 		}
 	}
@@ -511,9 +519,9 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 		return fmt.Errorf("batch not committed: %w", err)
 	}
 
-	o.stats.written += uint64(len(rows))
 	if err := tx.Commit(); err != nil {
 		return &commitError{err: err}
 	}
+	o.stats.written += uint64(len(rows))
 	return nil
 }

@@ -413,7 +413,32 @@ func TestFlush_ReplaysPendingAfterRecovery(t *testing.T) {
 	assert.True(t, fake.committed.Load())
 	assert.Equal(t, uint64(3), o.stats.written)
 	assert.Equal(t, uint64(1), o.stats.flushFailures)
+	assert.Equal(t, uint64(1), o.stats.insertErrors)
 	assert.Zero(t, o.stats.dropped)
+}
+
+// TestFlush_RetriedAttemptsCountInsertErrors guards that every failed insert
+// attempt is counted, retries included, and that the batch counts as written
+// only once a commit succeeds.
+func TestFlush_RetriedAttemptsCountInsertErrors(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{beginErrs: []error{io.EOF, io.EOF}}
+	o := newTestOutput(t, map[string]any{
+		"retryAttempts": 3,
+		"retryDelay":    "1ms",
+		"retryMaxDelay": "1ms",
+	})
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
+	o.flush()
+
+	assert.Equal(t, uint64(2), o.stats.insertErrors)
+	assert.Equal(t, uint64(2), o.stats.retries)
+	assert.Equal(t, uint64(2), o.stats.written)
+	assert.Equal(t, int32(1), fake.commits.Load())
+	assert.Zero(t, o.stats.flushFailures)
 }
 
 // TestFlush_CommitErrorIsNotBuffered guards at-most-once delivery: a failed
@@ -434,6 +459,9 @@ func TestFlush_CommitErrorIsNotBuffered(t *testing.T) {
 	assert.Zero(t, o.stats.retries)
 	assert.Equal(t, uint64(1), o.stats.flushFailures)
 	assert.Zero(t, o.stats.dropped)
+	assert.Zero(t, o.stats.written, "a failed commit is not a processed sample")
+	assert.Equal(t, uint64(2), o.stats.uncommitted)
+	assert.Equal(t, uint64(1), o.stats.insertErrors)
 
 	// The next flush sends only the new sample.
 	fake.commitErr = nil
@@ -488,6 +516,7 @@ func TestWrite_ConvertsOnce(t *testing.T) {
 
 	assert.Equal(t, uint64(2), o.stats.convertErrors, "convert errors must be counted once, not per attempt")
 	assert.Equal(t, uint64(3), o.stats.retries, "retries must not count the final attempt")
+	assert.Equal(t, uint64(4), o.stats.insertErrors, "every failed attempt counts, the final one too")
 	assert.Equal(t, uint64(1), o.stats.flushFailures)
 	assert.Zero(t, o.stats.written)
 
@@ -571,22 +600,21 @@ func TestInsertRows_ContextDoneBeforeCommit(t *testing.T) {
 	}
 }
 
-// TestInsertRows_PrepareAndExecFailures guards that a failure before Commit
-// aborts the batch uncommitted and unwritten. Only a failed Exec counts as an
-// insert error. Plain errors are used because database/sql retries
-// driver.ErrBadConn itself.
-func TestInsertRows_PrepareAndExecFailures(t *testing.T) {
+// TestWrite_PrepareAndExecFailures guards that a failure before Commit aborts
+// the batch uncommitted and unwritten, and counts as one failed insert attempt
+// whichever step failed. Plain errors are used because database/sql retries
+// driver.ErrBadConn itself and write retries only transient errors.
+func TestWrite_PrepareAndExecFailures(t *testing.T) {
 	t.Parallel()
 
 	injected := errors.New("injected failure")
 	tests := []struct {
-		name             string
-		prepareErr       error
-		execErr          error
-		wantInsertErrors uint64
+		name       string
+		prepareErr error
+		execErr    error
 	}{
-		{"prepare fails", injected, nil, 0},
-		{"exec fails on the second row", nil, injected, 1},
+		{"prepare fails", injected, nil},
+		{"exec fails on the second row", nil, injected},
 	}
 
 	for _, tt := range tests {
@@ -596,20 +624,14 @@ func TestInsertRows_PrepareAndExecFailures(t *testing.T) {
 			fake := &fakeDB{prepareErr: tt.prepareErr, execErr: tt.execErr, rejectValue: 2}
 			o := newTestOutput(t)
 			useFakeDB(t, o, fake)
-			rows := make([][]any, 0, 2)
-			for _, sample := range makeSamples(t, 1, 2) {
-				row, err := o.schema.Row(sample)
-				require.NoError(t, err)
-				rows = append(rows, row)
-			}
 
-			err := o.insertRows(t.Context(), rows)
+			_, err := o.write(t.Context(), makeSamples(t, 1, 2))
 
 			require.ErrorIs(t, err, injected)
 			assert.False(t, isCommitError(err))
 			assert.Zero(t, fake.commits.Load(), "the batch must not be committed")
 			assert.Zero(t, o.stats.written)
-			assert.Equal(t, tt.wantInsertErrors, o.stats.insertErrors)
+			assert.Equal(t, uint64(1), o.stats.insertErrors)
 		})
 	}
 }
@@ -663,7 +685,8 @@ func TestStop_DrainsPendingAndAccountsLoss(t *testing.T) {
 
 // TestStop_DrainsPendingToDB guards the shutdown drain against a connected
 // database: pending samples are written, and a commit error — ambiguous, the
-// server may hold the rows — is not counted as a drop.
+// server may hold the rows — is counted as uncommitted, not as written or
+// dropped, and shows in the summary line.
 func TestStop_DrainsPendingToDB(t *testing.T) {
 	t.Parallel()
 
@@ -674,16 +697,30 @@ func TestStop_DrainsPendingToDB(t *testing.T) {
 			fake := &fakeDB{commitErr: commitErr}
 			o := newTestOutput(t)
 			useFakeDB(t, o, fake)
+			logger, hook := logrustest.NewNullLogger()
+			o.logger = logger
 			o.pending = append(o.pending, makeSamples(t, 1, 2)...)
 
 			require.NoError(t, o.Stop())
 
+			wantWritten, wantUncommitted, wantLevel := uint64(2), uint64(0), logrus.InfoLevel
+			if commitErr != nil {
+				wantWritten, wantUncommitted, wantLevel = 0, 2, logrus.WarnLevel
+			}
 			assert.Empty(t, o.pending)
 			assert.Equal(t, []float64{1, 2}, fake.values())
 			assert.Equal(t, int32(1), fake.commits.Load(), "the drain commits once")
 			assert.Equal(t, commitErr == nil, fake.committed.Load())
+			assert.Equal(t, wantWritten, o.stats.written)
+			assert.Equal(t, wantUncommitted, o.stats.uncommitted)
 			assert.Zero(t, o.stats.dropped)
 			assert.Zero(t, o.stats.retries)
+
+			summary := hook.LastEntry()
+			require.Equal(t, "ClickHouse output stopped", summary.Message)
+			assert.Equal(t, wantLevel, summary.Level)
+			assert.Equal(t, wantWritten, summary.Data["samplesProcessed"])
+			assert.Equal(t, wantUncommitted, summary.Data["uncommittedSamples"])
 		})
 	}
 }
