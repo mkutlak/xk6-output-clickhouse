@@ -750,8 +750,8 @@ func TestParseConfig_PortlessAddressIsRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "must be host:port")
 }
 
-// FuzzApplyArgument guards that applying a DSN never echoes its password in an
-// error, whatever reserved characters the password carries unencoded.
+// FuzzApplyArgument guards that applying a DSN never echoes its whole password
+// in an error, whatever reserved characters the password carries unencoded.
 func FuzzApplyArgument(f *testing.F) {
 	const prefix, suffix = "clickhouse://alice:", "@dbhost:9000"
 

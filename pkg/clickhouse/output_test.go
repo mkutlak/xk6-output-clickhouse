@@ -800,13 +800,15 @@ func TestStart_FailureLeavesNoConnection(t *testing.T) {
 			t.Parallel()
 
 			o := newTestOutput(t, map[string]any{"pushInterval": "1h"})
-			o.openDB = func(*clickhouse.Options) *sql.DB { return sql.OpenDB(tt.fake) }
+			db := sql.OpenDB(tt.fake)
+			o.openDB = func(*clickhouse.Options) *sql.DB { return db }
 
 			err := o.Start()
 
 			require.ErrorIs(t, err, injected)
 			assert.ErrorContains(t, err, tt.wantErr)
 			assert.Nil(t, o.db)
+			assert.ErrorContains(t, db.PingContext(t.Context()), "database is closed", "Start closes the connection it opened")
 			tt.fake.mu.Lock()
 			defer tt.fake.mu.Unlock()
 			assert.Len(t, tt.fake.execs, tt.wantExecs)
@@ -857,9 +859,10 @@ func TestFlush_RejectedRowIsDroppedAlone(t *testing.T) {
 
 	fake := &fakeDB{execErr: errors.New("cannot convert value"), rejectValue: 2}
 	o := newTestOutput(t)
+	o.schema = negativeFailsSchema{} // -1 fails conversion, so row and sample indexes must still line up
 	useFakeDB(t, o, fake)
 
-	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2, 3)})
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, -1, 1, 2, 3)})
 	o.flush()
 
 	require.Len(t, o.pending, 2)
