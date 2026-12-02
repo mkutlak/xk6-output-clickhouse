@@ -4,8 +4,10 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -586,6 +588,13 @@ func TestApplyArgument(t *testing.T) {
 			errNotContains: "s3cretpw",
 		},
 		{
+			name:           "url.Parse error without '@' keeps a query password out of error",
+			arg:            "dbhost:abc?password=s3cretpw",
+			wantErr:        true,
+			errContains:    `invalid port ":abc" after host`,
+			errNotContains: "s3cretpw",
+		},
+		{
 			name:        "unsupported scheme",
 			arg:         "http://dbhost:9000",
 			wantErr:     true,
@@ -716,17 +725,39 @@ func TestApplyArgument_SchemeOnlyAtStart(t *testing.T) {
 	assert.NotContains(t, err.Error(), "alice")
 }
 
-// TestParseConfig_MalformedOutArgument verifies that a --out argument which
-// cannot be parsed as a URL at all (not just as a DSN) is still reported.
-func TestParseConfig_MalformedOutArgument(t *testing.T) {
+// TestParseConfig_OutArgumentErrorHasPrefix verifies that an error applying
+// the --out argument is reported with the "invalid --out argument" prefix.
+func TestParseConfig_OutArgumentErrorHasPrefix(t *testing.T) {
 	t.Parallel()
 
-	_, err := parseConfig(output.Params{
-		JSONConfig:     mustMarshalJSON(map[string]any{"addr": "json-configured:9000"}),
-		ConfigArgument: "://invalid-url",
-	})
+	_, err := parseConfig(output.Params{ConfigArgument: "://invalid-url"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --out argument")
+	assert.Contains(t, err.Error(), "invalid --out argument: address path must be a single database segment")
+}
+
+// FuzzApplyArgument guards that applying a DSN never echoes its password in an
+// error, whatever reserved characters the password carries unencoded.
+func FuzzApplyArgument(f *testing.F) {
+	const prefix, suffix = "clickhouse://alice:", "@dbhost:9000"
+
+	for _, pw := range []string{"s3cretpw", "pa/ss1234", "pa?ss1234", "pa#ss1234", "pa%zzss1234", "pa@ss1234", "pa:ss1234"} {
+		f.Add(pw)
+	}
+
+	// Text an error may carry whatever the password is.
+	static := prefix + suffix + errMalformedDSN.Error() + unknownOptionError("").Error() +
+		"fragment not allowed in address; percent-encode '#' as %23 if it belongs to the password"
+
+	f.Fuzz(func(t *testing.T, pw string) {
+		if len(pw) < 4 || !utf8.ValidString(pw) || strings.Contains(static, pw) {
+			t.Skip("password too short, not UTF-8 or part of static text: a match would prove nothing")
+		}
+
+		cfg := defaultConfig()
+		if err := cfg.applyArgument(prefix + pw + suffix); err != nil {
+			assert.NotContains(t, err.Error(), pw)
+		}
+	})
 }
 
 func TestConfig_Validate(t *testing.T) {
