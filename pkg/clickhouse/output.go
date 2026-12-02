@@ -475,7 +475,7 @@ func (o *clickhouseOutput) write(ctx context.Context, samples []metrics.Sample) 
 
 	// err aggregates every attempt, so only the last attempt's error says
 	// whether the row is hopeless. Drop that row; the rest is retried next flush.
-	if rowErr, isRow := errors.AsType[*rowError](lastErr); isRow && err != nil && !isRetryableError(lastErr) {
+	if rowErr, isRow := errors.AsType[*rowError](lastErr); isRow && !isRetryableError(lastErr) {
 		ok = slices.Delete(ok, rowErr.index, rowErr.index+1)
 		o.stats.dropped++
 		o.logger.WithError(lastErr).Warn("Driver rejected a sample, dropping it")
@@ -547,6 +547,10 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	// Abort the whole batch on the first error; the deferred Rollback cleans up.
 	for i, row := range rows {
 		if _, err := stmt.ExecContext(ctx, row...); err != nil {
+			// An attempt whose context ended says nothing about the row.
+			if ctx.Err() != nil {
+				return fmt.Errorf("failed to insert sample: %w", err)
+			}
 			return &rowError{index: i, err: err}
 		}
 	}
