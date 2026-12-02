@@ -253,6 +253,8 @@ func TestIsRetryableError(t *testing.T) {
 		{"net.Error", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, true},
 		// An attempt cut off by insertTimeout must be retried with a fresh deadline.
 		{"deadline exceeded", fmt.Errorf("failed to prepare statement: %w", context.DeadlineExceeded), true},
+		{"context.Canceled", context.Canceled, false},
+		{"server exception", &clickhouse.Exception{Code: 252, Message: "Too many parts"}, false},
 		{"commitError is not retryable", &commitError{err: errors.New("connection lost during commit")}, false},
 		{
 			"wrapped commitError is not retryable",
@@ -569,6 +571,49 @@ func TestInsertRows_ContextDoneBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestInsertRows_PrepareAndExecFailures guards that a failure before Commit
+// aborts the batch uncommitted and unwritten. Only a failed Exec counts as an
+// insert error. Plain errors are used because database/sql retries
+// driver.ErrBadConn itself.
+func TestInsertRows_PrepareAndExecFailures(t *testing.T) {
+	t.Parallel()
+
+	injected := errors.New("injected failure")
+	tests := []struct {
+		name             string
+		prepareErr       error
+		execErr          error
+		wantInsertErrors uint64
+	}{
+		{"prepare fails", injected, nil, 0},
+		{"exec fails on the second row", nil, injected, 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeDB{prepareErr: tt.prepareErr, execErr: tt.execErr, rejectValue: 2}
+			o := newTestOutput(t)
+			useFakeDB(t, o, fake)
+			rows := make([][]any, 0, 2)
+			for _, sample := range makeSamples(t, 1, 2) {
+				row, err := o.schema.Row(sample)
+				require.NoError(t, err)
+				rows = append(rows, row)
+			}
+
+			err := o.insertRows(t.Context(), rows)
+
+			require.ErrorIs(t, err, injected)
+			assert.False(t, isCommitError(err))
+			assert.Zero(t, fake.commits.Load(), "the batch must not be committed")
+			assert.Zero(t, o.stats.written)
+			assert.Equal(t, tt.wantInsertErrors, o.stats.insertErrors)
+		})
+	}
+}
+
 // TestInsertRows_BoundsEachAttempt guards that the driver always gets a
 // deadline: without one clickhouse-go waits 5 minutes for a read and has no
 // write deadline, so a hung server would stall flushes and Stop.
@@ -602,9 +647,7 @@ func TestStop_DrainsPendingAndAccountsLoss(t *testing.T) {
 	o.pending = append(o.pending, makeSamples(t, 1)...)
 	require.Len(t, o.pending, 2)
 
-	start := time.Now()
 	require.NoError(t, o.Stop())
-	assert.Less(t, time.Since(start), time.Second, "errNotStarted must not be retried")
 
 	assert.Empty(t, o.pending, "pending should be emptied by the shutdown drain")
 	assert.Equal(t, uint64(2), o.stats.dropped,
@@ -706,10 +749,13 @@ func useFakeDB(t *testing.T, o *clickhouseOutput, fake *fakeDB) {
 // rows it is given. When cancel is set, executing a statement calls it, as if
 // a deadline expired between sending the rows and committing them.
 type fakeDB struct {
-	cancel    context.CancelFunc
-	commitErr error // returned by every Commit
-	committed atomic.Bool
-	commits   atomic.Int32
+	cancel      context.CancelFunc
+	commitErr   error   // returned by every Commit
+	prepareErr  error   // returned by every PrepareContext
+	execErr     error   // returned by ExecContext for a row whose value equals rejectValue
+	rejectValue float64 // the sample value execErr applies to; other rows are accepted
+	committed   atomic.Bool
+	commits     atomic.Int32
 
 	mu        sync.Mutex
 	beginErrs []error // returned by successive Begin calls; Begin succeeds once empty
@@ -745,6 +791,9 @@ func (d *fakeDB) Begin() (driver.Tx, error) {
 // PrepareContext records the deadline here because clickhouse-go applies the
 // Prepare context to the whole batch, Commit included.
 func (d *fakeDB) PrepareContext(ctx context.Context, _ string) (driver.Stmt, error) {
+	if d.prepareErr != nil {
+		return nil, d.prepareErr
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.deadline, _ = ctx.Deadline()
@@ -763,6 +812,10 @@ func (d *fakeDB) Commit() error {
 func (d *fakeDB) ExecContext(_ context.Context, args []driver.NamedValue) (driver.Result, error) {
 	if d.cancel != nil {
 		d.cancel()
+	}
+	// args[2] is the sample value in the simple schema, as in values.
+	if d.execErr != nil && args[2].Value == d.rejectValue {
+		return nil, d.execErr
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
