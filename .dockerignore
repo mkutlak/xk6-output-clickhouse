@@ -6,14 +6,12 @@
 
 # Documentation
 *.md
-README.md
 LICENSE
 docs/
 
 # Build artifacts
 k6
 k6ext
-dist/
 bin/
 *.exe
 *.dll
@@ -31,6 +29,7 @@ tests/
 .vscode/
 .idea/
 .claude/
+.omc/
 *.swp
 *.swo
 *~
@@ -47,9 +46,6 @@ docker-compose.yml
 
 # Build files
 Makefile
-
-# CI/CD
-.github/
 
 # Go workspace
 go.work

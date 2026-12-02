@@ -11,7 +11,6 @@ GOVULNCHECK_VERSION ?= v1.9.0
 
 # CI/CD variables
 IMAGE_NAME ?= ghcr.io/$(REPO_OWNER)/$(REPO_NAME)
-VERSION ?= latest
 
 # Default target
 all: check build
@@ -95,7 +94,6 @@ clean:
 	@echo "Cleaning build artifacts..."
 	@rm -rf bin/
 	@rm -rf tests/
-	@rm -rf dist/
 	@echo "Clean complete"
 
 # Build Docker image
@@ -190,6 +188,5 @@ help:
 	@echo ""
 	@echo "Variables:"
 	@echo "  IMAGE_NAME=$(IMAGE_NAME)"
-	@echo "  VERSION=$(VERSION)"
 	@echo ""
 	@echo "  make help                 - Show this help message"
