@@ -634,6 +634,21 @@ func TestApplyArgument(t *testing.T) {
 			wantDatabase: "k6",
 		},
 		{
+			name:         "'@' in the password query value",
+			arg:          "dbhost:9000?password=p@ss",
+			wantAddr:     "dbhost:9000",
+			wantUser:     "default",
+			wantPassword: "p@ss",
+			wantDatabase: "k6",
+		},
+		{
+			name:         "percent-encoded '@' in another query value",
+			arg:          "dbhost:9000?tlsServerName=a%40b",
+			wantAddr:     "dbhost:9000",
+			wantUser:     "default",
+			wantDatabase: "k6",
+		},
+		{
 			name:         "percent-encoded '/' and '?' in password",
 			arg:          "clickhouse://u:p%2Fw%3Fx@host:9000",
 			wantAddr:     "host:9000",
@@ -681,7 +696,7 @@ func TestApplyArgument(t *testing.T) {
 
 // TestParseConfig_MalformedDSNHidesPassword guards that an unencoded reserved
 // character in the userinfo, which pushes the rest of the password into the
-// host, path or a query key, never surfaces the password in an error.
+// host, path or query, never surfaces the password in an error.
 func TestParseConfig_MalformedDSNHidesPassword(t *testing.T) {
 	t.Parallel()
 
@@ -691,6 +706,11 @@ func TestParseConfig_MalformedDSNHidesPassword(t *testing.T) {
 		"clickhouse://alice:123/topsecret@dbhost:9000",
 		"clickhouse://bob@alice:123/topsecret@dbhost:9000",
 		"alice:123?topsecret@dbhost:9000",
+		"clickhouse://alice:123?topsecret=x@dbhost:9000",
+		"clickhouse://alice:123?pushInterval=topsecret@dbhost:9000",
+		"clickhouse://alice:123?a=b&topsecret=x@dbhost:9000",
+		"clickhouse://alice:123/db?topsecret=x@dbhost:9000",
+		"clickhouse://alice:123?table=topsecret@dbhost:9000",
 	} {
 		t.Run(arg, func(t *testing.T) {
 			t.Parallel()
@@ -750,12 +770,12 @@ func TestParseConfig_PortlessAddressIsRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "must be host:port")
 }
 
-// FuzzApplyArgument guards that applying a DSN never echoes its whole password
-// in an error, whatever reserved characters the password carries unencoded.
+// FuzzApplyArgument guards that applying a DSN never echoes its password in an
+// error, nor any piece that an unencoded reserved character splits off it.
 func FuzzApplyArgument(f *testing.F) {
 	const prefix, suffix = "clickhouse://alice:", "@dbhost:9000"
 
-	for _, pw := range []string{"s3cretpw", "pa/ss1234", "pa?ss1234", "pa#ss1234", "pa%zzss1234", "pa@ss1234", "pa:ss1234"} {
+	for _, pw := range []string{"s3cretpw", "pa/ss1234", "pa?ss1234", "pa#ss1234", "pa%zzss1234", "pa@ss1234", "pa:ss1234", "12?topsecret=x", "12/db?table=topsecret"} {
 		f.Add(pw)
 	}
 
@@ -764,13 +784,22 @@ func FuzzApplyArgument(f *testing.F) {
 		"fragment not allowed in address; percent-encode '#' as %23 if it belongs to the password"
 
 	f.Fuzz(func(t *testing.T, pw string) {
-		if len(pw) < 4 || !utf8.ValidString(pw) || strings.Contains(static, pw) {
-			t.Skip("password too short, not UTF-8 or part of static text: a match would prove nothing")
+		// A password that spells out the user or password option cannot be told from that option.
+		if !utf8.ValidString(pw) || strings.Contains(pw, "user=") || strings.Contains(pw, "password=") {
+			t.Skip()
 		}
 
 		cfg := defaultConfig()
-		if err := cfg.applyArgument(prefix + pw + suffix); err != nil {
-			assert.NotContains(t, err.Error(), pw)
+		err := cfg.applyArgument(prefix + pw + suffix)
+		if err == nil {
+			return
+		}
+		pieces := strings.FieldsFunc(pw, func(r rune) bool { return strings.ContainsRune("/?#@:&=%", r) })
+		for _, piece := range append(pieces, pw) {
+			// Shorter pieces, and those in static text, would match by chance.
+			if len(piece) >= 4 && !strings.Contains(static, piece) {
+				assert.NotContains(t, err.Error(), piece)
+			}
 		}
 	})
 }
