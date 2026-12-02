@@ -16,7 +16,9 @@ A ClickHouse DSN:
 A bare `host:port` is accepted (`clickhouse://` is assumed); any other scheme
 is rejected. Query options override the userinfo/path for the same key.
 Percent-encode reserved characters (`@ : / ? # %`) in the user name and
-password (`#` → `%23`).
+password (`#` → `%23`). In query options an unencoded `@` is accepted only in
+the values of `user` and `password`; anywhere else write `%40`, or the
+argument is rejected as malformed.
 
 ```bash
 # bare host

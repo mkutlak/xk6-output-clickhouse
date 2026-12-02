@@ -482,9 +482,10 @@ func parseArgumentURL(arg string) (*url.URL, error) {
 	}
 
 	// An unencoded '/' or '?' in the userinfo ends it early, leaving the rest
-	// of the password and the '@' in the host, path or a query key, which
-	// later errors would echo. None of them can legitimately contain '@'.
-	if strings.Contains(u.Host, "@") || strings.Contains(u.Path, "@") || queryKeyContainsAt(u.RawQuery) {
+	// of the password and the '@' in the host, path or query, which later
+	// errors would echo. None of them can legitimately contain '@', except
+	// the values of the user and password options.
+	if strings.Contains(u.Host, "@") || strings.Contains(u.Path, "@") || queryHasStrayAt(u.RawQuery) {
 		return nil, errMalformedDSN
 	}
 
@@ -498,10 +499,11 @@ func parseArgumentURL(arg string) (*url.URL, error) {
 	return u, nil
 }
 
-// queryKeyContainsAt reports whether a key of rawQuery contains '@'.
-func queryKeyContainsAt(rawQuery string) bool {
+// queryHasStrayAt reports whether rawQuery contains an unencoded '@' anywhere
+// but in the value of user or password.
+func queryHasStrayAt(rawQuery string) bool {
 	for pair := range strings.SplitSeq(rawQuery, "&") {
-		if key, _, _ := strings.Cut(pair, "="); strings.Contains(key, "@") {
+		if key, _, _ := strings.Cut(pair, "="); strings.Contains(pair, "@") && key != "user" && key != "password" {
 			return true
 		}
 	}
