@@ -120,11 +120,13 @@ and never writes the same sample twice. Failures can still lose samples:
   kept in memory (`bufferMaxSamples` cap, `bufferDropPolicy` on overflow) and
   retried first next flush; with `bufferEnabled=false` it's dropped
   immediately. Flushes run one at a time, so a slow one just delays the next
-  tick rather than overlapping it. Each insert attempt is limited to 30
-  seconds, so a server that stops answering fails the attempt instead of
-  stalling the output. `Stop()` gives buffered samples one more
-  drain attempt with a fresh 30-second deadline; anything still undrained is
-  dropped.
+  tick rather than overlapping it. Each insert attempt, including its
+  commit, is limited to 30 seconds: against a server that has stopped
+  answering, an attempt fails after 30 seconds and is retried, so a flush
+  can still take `retryAttempts + 1` times that. A commit still running at
+  30 seconds is a commit error like any other. `Stop()` gives buffered
+  samples one more drain attempt with a fresh 30-second deadline; anything
+  still undrained is dropped.
 
 ## Observability
 
