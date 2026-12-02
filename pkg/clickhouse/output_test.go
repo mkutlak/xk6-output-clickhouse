@@ -657,6 +657,24 @@ func TestInsertRows_ContextDoneBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestWrite_ContextEndedDuringExecKeepsRows guards that an Exec failing because
+// the attempt's context ended is not blamed on the row it happened to reach.
+func TestWrite_ContextEndedDuringExecKeepsRows(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fake := &fakeDB{cancel: cancel} // the first Exec ends the context, so the second fails
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	kept, err := o.write(ctx, makeSamples(t, 1, 2, 3))
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Len(t, kept, 3)
+	assert.Zero(t, o.stats.dropped)
+}
+
 // TestWrite_PrepareAndExecFailures guards that a failure before Commit aborts
 // the batch uncommitted and unwritten, and counts as one failed insert attempt
 // whichever step failed. Plain errors are used because database/sql retries
