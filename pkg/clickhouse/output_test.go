@@ -734,6 +734,92 @@ func TestStart_BoundsConnectAndSchemaCreation(t *testing.T) {
 	assert.Equal(t, fake.pingDeadline, fake.execDeadlines[1], "ping and DDL must share one deadline")
 }
 
+// TestStart_SkipSchemaCreationIssuesNoDDL guards that skipSchemaCreation leaves
+// the database and table alone, for accounts that may not create them.
+func TestStart_SkipSchemaCreationIssuesNoDDL(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{}
+	o := newTestOutput(t, map[string]any{"pushInterval": "1h", "skipSchemaCreation": true})
+	o.openDB = func(*clickhouse.Options) *sql.DB { return sql.OpenDB(fake) }
+
+	require.NoError(t, o.Start())
+	require.NoError(t, o.Stop())
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	assert.Empty(t, fake.execs)
+}
+
+// TestStart_FailureLeavesNoConnection guards that a failed ping or schema
+// creation is returned wrapped and leaves no usable connection behind.
+func TestStart_FailureLeavesNoConnection(t *testing.T) {
+	t.Parallel()
+
+	injected := errors.New("server unavailable")
+	tests := []struct {
+		name      string
+		fake      *fakeDB
+		wantErr   string
+		wantExecs int // DDL statements issued before Start gave up
+	}{
+		{"ping fails", &fakeDB{pingErr: injected}, "localhost:9000", 0},
+		{"schema creation fails", &fakeDB{ddlErr: injected}, "failed to create database", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			o := newTestOutput(t, map[string]any{"pushInterval": "1h"})
+			o.openDB = func(*clickhouse.Options) *sql.DB { return sql.OpenDB(tt.fake) }
+
+			err := o.Start()
+
+			require.ErrorIs(t, err, injected)
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.Nil(t, o.db)
+			tt.fake.mu.Lock()
+			defer tt.fake.mu.Unlock()
+			assert.Len(t, tt.fake.execs, tt.wantExecs)
+		})
+	}
+}
+
+// TestAddMetricSamples_ConcurrentWithFlusher guards that samples added from
+// many goroutines while the flusher runs are all written exactly once.
+func TestAddMetricSamples_ConcurrentWithFlusher(t *testing.T) {
+	t.Parallel()
+
+	const goroutines, perGoroutine = 8, 100
+	values := make([]float64, 0, goroutines*perGoroutine)
+	for g := range goroutines {
+		for i := range perGoroutine {
+			values = append(values, float64(g*1000+i))
+		}
+	}
+	// Built up front: makeSamples uses t, and require must not run off the test goroutine.
+	samples := makeSamples(t, values...)
+
+	fake := &fakeDB{}
+	o := newTestOutput(t, map[string]any{"pushInterval": "1ms"})
+	o.openDB = func(*clickhouse.Options) *sql.DB { return sql.OpenDB(fake) }
+	require.NoError(t, o.Start())
+
+	var wg sync.WaitGroup
+	for g := range goroutines {
+		wg.Go(func() {
+			for i := range perGoroutine {
+				o.AddMetricSamples([]metrics.SampleContainer{samples[g*perGoroutine+i]})
+			}
+		})
+	}
+	wg.Wait()
+	require.NoError(t, o.Stop())
+
+	assert.ElementsMatch(t, values, fake.values())
+	assert.Equal(t, uint64(len(values)), o.stats.written)
+}
+
 // TestFlush_RejectedRowIsDroppedAlone guards that a row the driver rejects
 // outright is dropped on its own, so the rest of the batch can go out on the
 // next flush instead of failing on the same row forever.
