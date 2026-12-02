@@ -60,6 +60,7 @@ type clickhouseOutput struct {
 	config          config
 	logger          logrus.FieldLogger
 	db              *sql.DB
+	openDB          func(*clickhouse.Options) *sql.DB // a seam so tests can start the output against a fake driver
 	periodicFlusher *output.PeriodicFlusher
 	insertQuery     string // Pre-computed INSERT query
 
@@ -131,6 +132,7 @@ func New(params output.Params) (output.Output, error) {
 		tlsConfig:   tlsConfig,
 		table:       table,
 		insertQuery: schema.InsertQuery(table),
+		openDB:      clickhouse.OpenDB,
 	}
 	o.logTLSStatus()
 
@@ -149,7 +151,7 @@ func (o *clickhouseOutput) Start() (err error) {
 	// Connect to ClickHouse without specifying database in auth.
 	// This allows CREATE DATABASE IF NOT EXISTS to work when the target database doesn't exist.
 	// All queries use fully-qualified table names ({database}.{table}), so no default database is needed.
-	db := clickhouse.OpenDB(&clickhouse.Options{
+	db := o.openDB(&clickhouse.Options{
 		Addr: []string{o.config.Addr},
 		Auth: clickhouse.Auth{
 			Username: o.config.User,
@@ -164,7 +166,8 @@ func (o *clickhouseOutput) Start() (err error) {
 		}
 	}()
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("failed to connect to clickhouse at %s: %w "+
 			"(verify the address and the native port — 9000 by default, not the 8123 HTTP port — and the credentials)",
@@ -234,6 +237,10 @@ func (o *clickhouseOutput) logTLSStatus() {
 
 	o.logger.Debug("TLS enabled with certificate verification")
 }
+
+// startTimeout bounds connecting and creating the schema in Start. Without it a
+// server that stops answering stalls start-up for clickhouse-go's 5-minute read timeout.
+const startTimeout = 30 * time.Second
 
 // drainTimeout bounds the final attempt to write pending samples on Stop.
 const drainTimeout = 30 * time.Second
