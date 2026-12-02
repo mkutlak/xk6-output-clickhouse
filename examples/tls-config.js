@@ -5,7 +5,7 @@ import { check, sleep } from 'k6';
 // TLS is configured via --out URL params, JSON config, or environment variables,
 // not inside the test script. Example:
 //   ./bin/k6 run --out "xk6-clickhouse=clickhouse.example.com:9440?tlsEnabled=true&tlsCAFile=/path/ca.pem" examples/tls-config.js
-// See docs/configuration.md#tls-options for all TLS options.
+// See docs/configuration.md#options for all TLS options.
 
 export const options = {
     vus: 10,

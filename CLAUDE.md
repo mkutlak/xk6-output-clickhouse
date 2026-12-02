@@ -16,7 +16,7 @@ xk6-output-clickhouse is a k6 extension that streams load-test metrics into Clic
 
 ## Essential Commands
 
-Run `make help` for the full target list (Docker, release, modernize). Key commands:
+Run `make help` for the full target list (Docker, modernize). Key commands:
 
 ```bash
 # Quality gates

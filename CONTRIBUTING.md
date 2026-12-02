@@ -14,6 +14,8 @@ cd xk6-output-clickhouse
 make install-tools   # installs golangci-lint and xk6 at their pinned versions
 ```
 
+Optional: `pre-commit install` runs the hooks in `.pre-commit-config.yaml` on each commit, and a `.env` copied from `.env.example` overrides the Docker Compose defaults.
+
 ## Building
 
 ```bash
@@ -53,7 +55,7 @@ make docker-compose-down
 
 ## Commits
 
-This project uses [Conventional Commits](https://www.conventionalcommits.org/) enforced by semantic-release: prefix commits with `feat:`, `fix:`, `docs:`, `refactor:`, etc.
+This project uses [Conventional Commits](https://www.conventionalcommits.org/): prefix commits with `feat:`, `fix:`, `docs:`, `refactor:`, etc. Nothing rejects other messages, but semantic-release reads the prefix to pick the next version, and ignores a commit without one.
 
 While pre-1.0, breaking changes — `feat!:` or a `BREAKING CHANGE:` footer — release as a **MINOR** version (see `.releaserc.json`). This will switch to MAJOR once the project reaches 1.0.
 

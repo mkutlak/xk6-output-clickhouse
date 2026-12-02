@@ -36,8 +36,8 @@ password (`#` → `%23`).
 | Connection | `addr` | `K6_CLICKHOUSE_ADDR` | `localhost:9000` | Address (`host:port`); also a query/JSON key, overriding the DSN host |
 | Connection | `user` | `K6_CLICKHOUSE_USER` | `default` | Username |
 | Connection | `password` | `K6_CLICKHOUSE_PASSWORD` | `""` | Password |
-| Connection | `database` | `K6_CLICKHOUSE_DB` | `k6` | Database name |
-| Connection | `table` | `K6_CLICKHOUSE_TABLE` | `samples` | Table name |
+| Connection | `database` | `K6_CLICKHOUSE_DB` | `k6` | Database name: letters, digits and `_`, 1–63 characters |
+| Connection | `table` | `K6_CLICKHOUSE_TABLE` | `samples` | Table name: letters, digits and `_`, 1–63 characters |
 | Connection | `pushInterval` | `K6_CLICKHOUSE_PUSH_INTERVAL` | `1s` | Flush interval (Go duration, e.g. `500ms`) |
 | Schema | `schemaMode` | `K6_CLICKHOUSE_SCHEMA_MODE` | `simple` | `simple` or `compatible` ([Schema System](./schemas.md)) |
 | Schema | `skipSchemaCreation` | `K6_CLICKHOUSE_SKIP_SCHEMA_CREATION` | `false` | Skip automatic `CREATE DATABASE`/`TABLE` |
