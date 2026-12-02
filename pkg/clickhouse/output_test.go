@@ -655,6 +655,78 @@ func TestInsertRows_BoundsEachAttempt(t *testing.T) {
 	assert.LessOrEqual(t, time.Until(deadline), insertTimeout)
 }
 
+// TestFlush_RejectedRowIsDroppedAlone guards that a row the driver rejects
+// outright is dropped on its own, so the rest of the batch can go out on the
+// next flush instead of failing on the same row forever.
+func TestFlush_RejectedRowIsDroppedAlone(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{execErr: errors.New("cannot convert value"), rejectValue: 2}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2, 3)})
+	o.flush()
+
+	require.Len(t, o.pending, 2)
+	assert.Equal(t, []float64{1, 3}, []float64{o.pending[0].Value, o.pending[1].Value})
+	assert.Equal(t, uint64(1), o.stats.dropped)
+	assert.Equal(t, uint64(1), o.stats.flushFailures)
+	assert.Zero(t, fake.commits.Load())
+	assert.Empty(t, fake.values())
+
+	// The rejected row is gone, so the rest now goes through.
+	o.flush()
+
+	assert.Empty(t, o.pending)
+	assert.Equal(t, []float64{1, 3}, fake.values())
+	assert.Equal(t, uint64(2), o.stats.written)
+	assert.Equal(t, uint64(1), o.stats.dropped)
+	assert.Equal(t, uint64(1), o.stats.flushFailures)
+}
+
+// TestFlush_RetryableExecFailureKeepsRow guards that only a rejection that
+// retrying cannot fix drops a row: a transient failure on the same row
+// buffers the whole batch.
+func TestFlush_RetryableExecFailureKeepsRow(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{execErr: io.EOF, rejectValue: 2}
+	o := newTestOutput(t, map[string]any{
+		"retryAttempts": 2,
+		"retryDelay":    "1ms",
+		"retryMaxDelay": "1ms",
+	})
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2, 3)})
+	o.flush()
+
+	assert.Len(t, o.pending, 3)
+	assert.Zero(t, o.stats.dropped)
+	assert.Equal(t, uint64(2), o.stats.retries)
+	assert.Equal(t, uint64(1), o.stats.flushFailures)
+}
+
+// TestStop_DrainCountsRejectedRowAndRest guards the shutdown drain accounting
+// for a rejected row: it is dropped, and so are the other samples, which the
+// single drain attempt cannot write because the batch aborts on that row.
+func TestStop_DrainCountsRejectedRowAndRest(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{execErr: errors.New("cannot convert value"), rejectValue: 2}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+	o.pending = append(o.pending, makeSamples(t, 1, 2, 3)...)
+
+	require.NoError(t, o.Stop())
+
+	assert.Empty(t, o.pending)
+	assert.Equal(t, uint64(3), o.stats.dropped)
+	assert.Zero(t, o.stats.written)
+	assert.Zero(t, fake.commits.Load())
+}
+
 // TestStop_DrainsPendingAndAccountsLoss guards the shutdown drain path:
 // pending must be emptied, and samples that cannot be drained (here, because
 // Start never ran) must be counted as dropped rather than silently lost.
@@ -797,6 +869,7 @@ type fakeDB struct {
 	mu        sync.Mutex
 	beginErrs []error // returned by successive Begin calls; Begin succeeds once empty
 	rows      [][]driver.NamedValue
+	txStart   int       // len(rows) at the last Begin
 	deadline  time.Time // the context deadline of the last PrepareContext, zero if none
 }
 
@@ -808,7 +881,14 @@ func (d *fakeDB) Close() error                                 { return nil }
 func (d *fakeDB) NumInput() int                                { return -1 }
 func (d *fakeDB) Exec([]driver.Value) (driver.Result, error)   { return nil, errors.New("unsupported") }
 func (d *fakeDB) Query([]driver.Value) (driver.Rows, error)    { return nil, errors.New("unsupported") }
-func (d *fakeDB) Rollback() error                              { return nil }
+
+// Rollback forgets the rows executed since Begin, as a rolled-back batch does.
+func (d *fakeDB) Rollback() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rows = d.rows[:d.txStart]
+	return nil
+}
 
 // CheckNamedValue accepts any argument type, as clickhouse-go does; without it
 // database/sql rejects the tags map.
@@ -822,6 +902,7 @@ func (d *fakeDB) Begin() (driver.Tx, error) {
 		d.beginErrs = d.beginErrs[1:]
 		return nil, err
 	}
+	d.txStart = len(d.rows)
 	return d, nil
 }
 
@@ -860,7 +941,8 @@ func (d *fakeDB) ExecContext(_ context.Context, args []driver.NamedValue) (drive
 	return driver.RowsAffected(1), nil
 }
 
-// values returns the value column of every simple-schema row executed, in order.
+// values returns the value column of every simple-schema row executed and not
+// rolled back, in order.
 func (d *fakeDB) values() []float64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
