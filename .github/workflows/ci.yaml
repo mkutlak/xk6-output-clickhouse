@@ -99,6 +99,11 @@ jobs:
         run: make docker-test
         timeout-minutes: 10
 
+      # make docker-test writes the logs itself; this covers a run killed by the timeout.
+      - name: Collect Docker logs if the test run left none
+        if: failure()
+        run: '[ -s docker-logs.txt ] || docker compose --profile test logs --no-color > docker-logs.txt 2>&1 || true'
+
       - name: Upload Docker logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
