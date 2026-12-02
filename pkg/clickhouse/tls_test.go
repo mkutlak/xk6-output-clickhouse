@@ -131,7 +131,17 @@ func TestTLSOptionsBuild(t *testing.T) {
 			name: "custom CA",
 			opts: tlsOptions{Enabled: true, CAFile: testCACertFile},
 			check: func(t *testing.T, cfg *tls.Config) {
-				assert.NotNil(t, cfg.RootCAs)
+				// RootCAs starts from the system pool, so non-nil proves nothing:
+				// check the test CA itself is trusted by the pool.
+				pemBytes, err := os.ReadFile(testCACertFile)
+				require.NoError(t, err)
+				block, _ := pem.Decode(pemBytes)
+				require.NotNil(t, block, "CA fixture is not PEM")
+				caCert, err := x509.ParseCertificate(block.Bytes)
+				require.NoError(t, err)
+
+				_, err = caCert.Verify(x509.VerifyOptions{Roots: cfg.RootCAs})
+				assert.NoError(t, err, "test CA is not in cfg.RootCAs")
 				assert.False(t, cfg.InsecureSkipVerify)
 			},
 		},
@@ -276,6 +286,7 @@ func TestLogTLSStatus(t *testing.T) {
 				}
 			}
 
+			assert.Len(t, warnings, len(tt.wantWarnings), "unexpected warning count, got: %v", warnings)
 			for _, want := range tt.wantWarnings {
 				found := false
 				for _, w := range warnings {
