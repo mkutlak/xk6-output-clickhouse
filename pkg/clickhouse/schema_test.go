@@ -69,6 +69,43 @@ func TestSimpleSchema_CreateTable(t *testing.T) {
 	assert.NotContains(t, ddl, "toYYYYMMDD")
 }
 
+// TestRegisterSchema is deliberately not parallel: it briefly mutates the
+// package-global registry, and parallel tests (TestSchema_Generic) enumerate it.
+// Serial tests finish before any parallel test resumes, so no one sees the
+// temporary entry.
+func TestRegisterSchema(t *testing.T) {
+	t.Run("panics on an empty name", func(t *testing.T) {
+		assert.PanicsWithValue(t, "schema name cannot be empty", func() {
+			RegisterSchema("", simpleSchema{})
+		})
+	})
+
+	t.Run("panics on a nil schema", func(t *testing.T) {
+		assert.PanicsWithValue(t, `schema "nil_schema" is nil`, func() {
+			RegisterSchema("nil_schema", nil)
+		})
+
+		_, err := getSchema("nil_schema")
+		assert.Error(t, err, "a rejected schema must not be registered")
+	})
+
+	t.Run("replaces the schema registered under an existing name", func(t *testing.T) {
+		const name = "register_schema_replace"
+		t.Cleanup(func() {
+			schemaRegistryMu.Lock()
+			defer schemaRegistryMu.Unlock()
+			delete(schemaRegistry, name)
+		})
+
+		RegisterSchema(name, simpleSchema{})
+		RegisterSchema(name, miniSchema{})
+
+		got, err := getSchema(name)
+		require.NoError(t, err)
+		assert.Equal(t, miniSchema{}, got)
+	})
+}
+
 func TestSimpleSchema_Row(t *testing.T) {
 	t.Parallel()
 

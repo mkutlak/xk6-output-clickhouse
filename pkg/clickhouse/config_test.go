@@ -615,6 +615,12 @@ func TestApplyArgument(t *testing.T) {
 			wantUser: "default",
 		},
 		{
+			name:        "invalid percent-escape in query rejected",
+			arg:         "dbhost:9000?a=%zz",
+			wantErr:     true,
+			errContains: "invalid URL escape",
+		},
+		{
 			name:        "multi-segment path rejected",
 			arg:         "clickhouse://dbhost:9000/db/extra",
 			wantErr:     true,
@@ -780,6 +786,7 @@ func TestConfig_Validate(t *testing.T) {
 		{"retry attempts just above cap", func(c *config) { c.RetryAttempts = maxRetryAttempts + 1 }, "retry attempts must not exceed"},
 		{"retry attempts at math.MaxUint (overflow guard)", func(c *config) { c.RetryAttempts = math.MaxUint }, "retry attempts must not exceed"},
 		{"negative retry delay", func(c *config) { c.RetryDelay = -1 }, "retry delay must be non-negative"},
+		{"negative retry max delay", func(c *config) { c.RetryMaxDelay = -1 }, "retry max delay must be non-negative"},
 		{"retry delay exceeds max delay", func(c *config) {
 			c.RetryDelay = 10 * time.Second
 			c.RetryMaxDelay = 5 * time.Second
