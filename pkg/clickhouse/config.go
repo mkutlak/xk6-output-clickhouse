@@ -453,7 +453,7 @@ var schemeRegex = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
 // errMalformedDSN reports an --out argument that cannot be parsed without
 // risking a password in the error, so it quotes none of the argument.
-var errMalformedDSN = errors.New("malformed DSN: percent-encode reserved characters (@ : / ? # %) in the user name and password")
+var errMalformedDSN = errors.New("malformed DSN: percent-encode reserved characters (@ : / ? # %) in the user name and password, and '@' (%40) in any option value other than user and password")
 
 // parseArgumentURL parses the --out argument as a ClickHouse DSN, prefixing
 // a "clickhouse://" scheme when arg has none (a bare "host:port" is not a
@@ -483,8 +483,8 @@ func parseArgumentURL(arg string) (*url.URL, error) {
 
 	// An unencoded '/' or '?' in the userinfo ends it early, leaving the rest
 	// of the password and the '@' in the host, path or query, which later
-	// errors would echo. None of them can legitimately contain '@', except
-	// the values of the user and password options.
+	// errors would echo. So an '@' there is rejected, except in the values
+	// of the user and password options.
 	if strings.Contains(u.Host, "@") || strings.Contains(u.Path, "@") || queryHasStrayAt(u.RawQuery) {
 		return nil, errMalformedDSN
 	}

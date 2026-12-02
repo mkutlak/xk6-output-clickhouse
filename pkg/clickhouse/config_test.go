@@ -627,7 +627,7 @@ func TestApplyArgument(t *testing.T) {
 			errContains: "single database segment",
 		},
 		{
-			name:         "'@' in a query value",
+			name:         "'@' in the user query value",
 			arg:          "dbhost:9000?user=bob@corp",
 			wantAddr:     "dbhost:9000",
 			wantUser:     "bob@corp",
@@ -770,7 +770,7 @@ func TestParseConfig_PortlessAddressIsRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "must be host:port")
 }
 
-// FuzzApplyArgument guards that applying a DSN never echoes its password in an
+// FuzzApplyArgument guards that parsing a DSN never echoes its password in an
 // error, nor any piece that an unencoded reserved character splits off it.
 func FuzzApplyArgument(f *testing.F) {
 	const prefix, suffix = "clickhouse://alice:", "@dbhost:9000"
@@ -780,7 +780,7 @@ func FuzzApplyArgument(f *testing.F) {
 	}
 
 	// Text an error may carry whatever the password is.
-	static := prefix + suffix + errMalformedDSN.Error() + unknownOptionError("").Error() +
+	static := prefix + suffix + "invalid --out argument: " + errMalformedDSN.Error() + unknownOptionError("").Error() +
 		"fragment not allowed in address; percent-encode '#' as %23 if it belongs to the password"
 
 	f.Fuzz(func(t *testing.T, pw string) {
@@ -789,8 +789,8 @@ func FuzzApplyArgument(f *testing.F) {
 			t.Skip()
 		}
 
-		cfg := defaultConfig()
-		err := cfg.applyArgument(prefix + pw + suffix)
+		// parseConfig, not applyArgument: a piece can also surface in a validation error.
+		_, err := parseConfig(output.Params{ConfigArgument: prefix + pw + suffix})
 		if err == nil {
 			return
 		}
