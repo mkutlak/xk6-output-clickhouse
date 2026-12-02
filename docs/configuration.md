@@ -103,6 +103,9 @@ point at a new table instead. With `skipSchemaCreation=true`, the database
 and table must already exist with the exact columns of the selected schema
 (see [Schema System](./schemas.md)).
 
+Connecting and creating the schema at start-up share a 30-second limit, so a
+server that does not answer fails the start instead of stalling it.
+
 ## Delivery and buffering
 
 Delivery is at-most-once, not exactly-once: rows only reach ClickHouse on

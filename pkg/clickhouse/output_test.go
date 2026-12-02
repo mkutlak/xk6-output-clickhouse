@@ -701,6 +701,39 @@ func TestInsertRows_BoundsEachAttempt(t *testing.T) {
 	assert.LessOrEqual(t, time.Until(deadline), insertTimeout)
 }
 
+// TestStart_BoundsConnectAndSchemaCreation guards that Start's ping and both DDL
+// statements run under one deadline: without it a server that stops answering
+// stalls k6 start-up for clickhouse-go's 5-minute read timeout.
+func TestStart_BoundsConnectAndSchemaCreation(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{}
+	o := newTestOutput(t, map[string]any{"pushInterval": "1h"})
+	o.openDB = func(*clickhouse.Options) *sql.DB { return sql.OpenDB(fake) }
+
+	before := time.Now()
+	require.NoError(t, o.Start())
+	after := time.Now()
+	require.NoError(t, o.Stop())
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	require.Len(t, fake.execs, 2)
+	assert.Equal(t, "CREATE DATABASE IF NOT EXISTS "+escapeIdentifier(o.config.Database), fake.execs[0])
+	assert.Equal(t, o.schema.CreateTable(o.table), fake.execs[1])
+	for name, deadline := range map[string]time.Time{
+		"ping":            fake.pingDeadline,
+		"create database": fake.execDeadlines[0],
+		"create table":    fake.execDeadlines[1],
+	} {
+		require.False(t, deadline.IsZero(), "%s must carry a deadline", name)
+		assert.False(t, deadline.Before(before.Add(startTimeout)), "%s deadline must be startTimeout from Start, not sooner", name)
+		assert.False(t, deadline.After(after.Add(startTimeout)), "%s deadline must be startTimeout from Start, not later", name)
+	}
+	assert.Equal(t, fake.pingDeadline, fake.execDeadlines[0], "ping and DDL must share one deadline")
+	assert.Equal(t, fake.pingDeadline, fake.execDeadlines[1], "ping and DDL must share one deadline")
+}
+
 // TestFlush_RejectedRowIsDroppedAlone guards that a row the driver rejects
 // outright is dropped on its own, so the rest of the batch can go out on the
 // next flush instead of failing on the same row forever.
@@ -911,15 +944,39 @@ type fakeDB struct {
 	rejectValue float64 // the sample value execErr applies to; other rows are accepted
 	committed   atomic.Bool
 	commits     atomic.Int32
+	pingErr     error // returned by every Ping
+	ddlErr      error // returned by every statement run through fakeConn.ExecContext, such as Start's DDL
 
-	mu        sync.Mutex
-	beginErrs []error // returned by successive Begin calls; Begin succeeds once empty
-	rows      [][]driver.NamedValue
-	txStart   int       // len(rows) at the last Begin
-	deadline  time.Time // the context deadline of the last PrepareContext, zero if none
+	mu            sync.Mutex
+	beginErrs     []error // returned by successive Begin calls; Begin succeeds once empty
+	rows          [][]driver.NamedValue
+	txStart       int         // len(rows) at the last Begin
+	deadline      time.Time   // the context deadline of the last PrepareContext, zero if none
+	pingDeadline  time.Time   // the context deadline of the last Ping, zero if none
+	execs         []string    // the query of every fakeConn.ExecContext, in order
+	execDeadlines []time.Time // the context deadline of each of execs, zero if none
 }
 
-func (d *fakeDB) Connect(context.Context) (driver.Conn, error) { return d, nil }
+// fakeConn is the connection fakeDB hands out. It adds the conn-level
+// ExecContext database/sql uses for db.ExecContext, so statements such as
+// Start's DDL are recorded in execs instead of reaching fakeDB's statement
+// ExecContext as an empty row. It cannot be fakeDB itself: that method name
+// is taken by the statement's ExecContext.
+type fakeConn struct{ *fakeDB }
+
+func (c fakeConn) ExecContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	deadline, _ := ctx.Deadline()
+	c.execs = append(c.execs, query)
+	c.execDeadlines = append(c.execDeadlines, deadline)
+	if c.ddlErr != nil {
+		return nil, c.ddlErr
+	}
+	return driver.RowsAffected(0), nil
+}
+
+func (d *fakeDB) Connect(context.Context) (driver.Conn, error) { return fakeConn{d}, nil }
 func (d *fakeDB) Driver() driver.Driver                        { return d }
 func (d *fakeDB) Open(string) (driver.Conn, error)             { return d, nil }
 func (d *fakeDB) Prepare(string) (driver.Stmt, error)          { return d, nil }
@@ -927,6 +984,14 @@ func (d *fakeDB) Close() error                                 { return nil }
 func (d *fakeDB) NumInput() int                                { return -1 }
 func (d *fakeDB) Exec([]driver.Value) (driver.Result, error)   { return nil, errors.New("unsupported") }
 func (d *fakeDB) Query([]driver.Value) (driver.Rows, error)    { return nil, errors.New("unsupported") }
+
+// Ping records the context deadline of the connection check.
+func (d *fakeDB) Ping(ctx context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pingDeadline, _ = ctx.Deadline()
+	return d.pingErr
+}
 
 // Rollback forgets the rows executed since Begin, as a rolled-back batch does.
 func (d *fakeDB) Rollback() error {
