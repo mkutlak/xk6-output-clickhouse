@@ -21,7 +21,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run cancelled after semantic-release pushed the tag would leave that
+  # release without a Docker image: the next run finds no new release.
+  cancel-in-progress: false
 
 permissions:
   contents: read
