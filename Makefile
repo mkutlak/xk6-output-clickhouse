@@ -140,6 +140,7 @@ docker-test:
 	@status=0; \
 	docker compose --profile test run --rm k6-test && \
 	docker compose --profile test run --rm --no-deps test-validator || status=$$?; \
+	[ $$status -eq 0 ] || docker compose --profile test logs --no-color > docker-logs.txt 2>&1; \
 	docker compose --profile test down; \
 	exit $$status
 
