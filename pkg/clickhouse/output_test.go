@@ -565,6 +565,25 @@ func TestInsertRows_ContextDoneBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestInsertRows_BoundsEachAttempt guards that the driver always gets a
+// deadline: without one clickhouse-go waits 5 minutes for a read and has no
+// write deadline, so a hung server would stall flushes and Stop.
+func TestInsertRows_BoundsEachAttempt(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	require.NoError(t, o.insertRows(t.Context(), [][]any{{1}}))
+
+	fake.mu.Lock()
+	deadline := fake.deadline
+	fake.mu.Unlock()
+	require.False(t, deadline.IsZero(), "the insert must carry a deadline")
+	assert.LessOrEqual(t, time.Until(deadline), insertTimeout)
+}
+
 // TestStop_DrainsPendingAndAccountsLoss guards the shutdown drain path:
 // pending must be emptied, and samples that cannot be drained (here, because
 // Start never ran) must be counted as dropped rather than silently lost.
@@ -691,6 +710,7 @@ type fakeDB struct {
 	mu        sync.Mutex
 	beginErrs []error // returned by successive Begin calls; Begin succeeds once empty
 	rows      [][]driver.NamedValue
+	deadline  time.Time // the context deadline of the last ExecContext, zero if none
 }
 
 func (d *fakeDB) Connect(context.Context) (driver.Conn, error) { return d, nil }
@@ -727,13 +747,14 @@ func (d *fakeDB) Commit() error {
 	return nil
 }
 
-func (d *fakeDB) ExecContext(_ context.Context, args []driver.NamedValue) (driver.Result, error) {
+func (d *fakeDB) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	if d.cancel != nil {
 		d.cancel()
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.rows = append(d.rows, args)
+	d.deadline, _ = ctx.Deadline()
 	return driver.RowsAffected(1), nil
 }
 

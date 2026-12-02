@@ -226,6 +226,11 @@ func (o *clickhouseOutput) logTLSStatus() {
 // drainTimeout bounds the final attempt to write pending samples on Stop.
 const drainTimeout = 30 * time.Second
 
+// insertTimeout bounds one insert attempt. Without a context deadline
+// clickhouse-go waits 5 minutes for a read and sets no write deadline, so a
+// server that stops answering would stall flushes and Stop.
+const insertTimeout = 30 * time.Second
+
 // Stop flushes remaining metrics and closes the connection. Only the first
 // call has an effect.
 func (o *clickhouseOutput) Stop() error {
@@ -467,6 +472,10 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	if o.db == nil {
 		return errNotStarted
 	}
+
+	// Per attempt, so a retry never starts with a nearly expired deadline.
+	ctx, cancel := context.WithTimeout(ctx, insertTimeout)
+	defer cancel()
 
 	tx, err := o.db.BeginTx(ctx, nil)
 	if err != nil {
