@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -384,6 +385,58 @@ func TestFlush_FailureBuffersSamples(t *testing.T) {
 	assert.Equal(t, uint64(2), o.stats.flushFailures)
 }
 
+// TestFlush_ReplaysPendingAfterRecovery guards the point of the pending
+// buffer: once the database accepts writes again, buffered samples are written
+// ahead of the new ones, exactly once.
+func TestFlush_ReplaysPendingAfterRecovery(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{beginErrs: []error{errors.New("server unavailable")}}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
+	o.flush()
+	require.Len(t, o.pending, 2)
+	require.Empty(t, fake.values())
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 3)})
+	o.flush()
+
+	assert.Empty(t, o.pending)
+	assert.Equal(t, []float64{1, 2, 3}, fake.values())
+	assert.Equal(t, uint64(3), o.stats.written)
+	assert.Equal(t, uint64(1), o.stats.flushFailures)
+	assert.Zero(t, o.stats.dropped)
+}
+
+// TestFlush_CommitErrorIsNotBuffered guards at-most-once delivery: a failed
+// Commit may already be persisted, so the batch is neither retried (even for
+// an error that is retryable before Commit) nor kept for the next flush.
+func TestFlush_CommitErrorIsNotBuffered(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{commitErr: io.EOF}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
+	o.flush()
+
+	assert.Empty(t, o.pending, "an ambiguous batch must not be re-sent")
+	assert.Equal(t, int32(1), fake.commits.Load(), "a commit error must not be retried")
+	assert.Zero(t, o.stats.retries)
+	assert.Equal(t, uint64(1), o.stats.flushFailures)
+	assert.Zero(t, o.stats.dropped)
+
+	// The next flush sends only the new sample.
+	fake.commitErr = nil
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 3)})
+	o.flush()
+	assert.Equal(t, []float64{1, 2, 3}, fake.values())
+	assert.Equal(t, int32(2), fake.commits.Load())
+}
+
 func TestFlush_BufferOverflowDropsSamples(t *testing.T) {
 	t.Parallel()
 
@@ -495,8 +548,7 @@ func TestInsertRows_ContextDoneBeforeCommit(t *testing.T) {
 				fake.cancel = cancel
 			}
 			o := newTestOutput(t)
-			o.db = sql.OpenDB(fake)
-			t.Cleanup(func() { _ = o.db.Close() })
+			useFakeDB(t, o, fake)
 
 			err := o.insertRows(ctx, [][]any{{1}})
 			if !cancelled {
@@ -541,6 +593,33 @@ func TestStop_DrainsPendingAndAccountsLoss(t *testing.T) {
 	require.NoError(t, o.Stop())
 	assert.Len(t, o.pending, 1, "second Stop must not drain")
 	assert.Equal(t, uint64(2), o.stats.dropped)
+}
+
+// TestStop_DrainsPendingToDB guards the shutdown drain against a connected
+// database: pending samples are written, and a commit error — ambiguous, the
+// server may hold the rows — is not counted as a drop.
+func TestStop_DrainsPendingToDB(t *testing.T) {
+	t.Parallel()
+
+	for _, commitErr := range []error{nil, io.EOF} {
+		t.Run(fmt.Sprintf("commitErr=%v", commitErr), func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeDB{commitErr: commitErr}
+			o := newTestOutput(t)
+			useFakeDB(t, o, fake)
+			o.pending = append(o.pending, makeSamples(t, 1, 2)...)
+
+			require.NoError(t, o.Stop())
+
+			assert.Empty(t, o.pending)
+			assert.Equal(t, []float64{1, 2}, fake.values())
+			assert.Equal(t, int32(1), fake.commits.Load(), "the drain commits once")
+			assert.Equal(t, commitErr == nil, fake.committed.Load())
+			assert.Zero(t, o.stats.dropped)
+			assert.Zero(t, o.stats.retries)
+		})
+	}
 }
 
 func TestOutput_StopWithoutStart(t *testing.T) {
@@ -593,29 +672,80 @@ func refusingDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// fakeDB is a database/sql driver that accepts any statement. When cancel is
-// set, executing a statement calls it, as if a deadline expired between
-// sending the rows and committing them.
+// useFakeDB points o at fake, as if Start had connected.
+func useFakeDB(t *testing.T, o *clickhouseOutput, fake *fakeDB) {
+	t.Helper()
+	o.db = sql.OpenDB(fake)
+	t.Cleanup(func() { _ = o.db.Close() })
+}
+
+// fakeDB is a database/sql driver that accepts any statement and records the
+// rows it is given. When cancel is set, executing a statement calls it, as if
+// a deadline expired between sending the rows and committing them.
 type fakeDB struct {
 	cancel    context.CancelFunc
+	commitErr error // returned by every Commit
 	committed atomic.Bool
+	commits   atomic.Int32
+
+	mu        sync.Mutex
+	beginErrs []error // returned by successive Begin calls; Begin succeeds once empty
+	rows      [][]driver.NamedValue
 }
 
 func (d *fakeDB) Connect(context.Context) (driver.Conn, error) { return d, nil }
 func (d *fakeDB) Driver() driver.Driver                        { return d }
 func (d *fakeDB) Open(string) (driver.Conn, error)             { return d, nil }
 func (d *fakeDB) Prepare(string) (driver.Stmt, error)          { return d, nil }
-func (d *fakeDB) Begin() (driver.Tx, error)                    { return d, nil }
 func (d *fakeDB) Close() error                                 { return nil }
 func (d *fakeDB) NumInput() int                                { return -1 }
+func (d *fakeDB) Exec([]driver.Value) (driver.Result, error)   { return nil, errors.New("unsupported") }
 func (d *fakeDB) Query([]driver.Value) (driver.Rows, error)    { return nil, errors.New("unsupported") }
 func (d *fakeDB) Rollback() error                              { return nil }
-func (d *fakeDB) Commit() error                                { d.committed.Store(true); return nil }
-func (d *fakeDB) Exec([]driver.Value) (driver.Result, error) {
+
+// CheckNamedValue accepts any argument type, as clickhouse-go does; without it
+// database/sql rejects the tags map.
+func (d *fakeDB) CheckNamedValue(*driver.NamedValue) error { return nil }
+
+func (d *fakeDB) Begin() (driver.Tx, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.beginErrs) > 0 {
+		err := d.beginErrs[0]
+		d.beginErrs = d.beginErrs[1:]
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *fakeDB) Commit() error {
+	d.commits.Add(1)
+	if d.commitErr != nil {
+		return d.commitErr
+	}
+	d.committed.Store(true)
+	return nil
+}
+
+func (d *fakeDB) ExecContext(_ context.Context, args []driver.NamedValue) (driver.Result, error) {
 	if d.cancel != nil {
 		d.cancel()
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rows = append(d.rows, args)
 	return driver.RowsAffected(1), nil
+}
+
+// values returns the value column of every simple-schema row executed, in order.
+func (d *fakeDB) values() []float64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	values := make([]float64, len(d.rows))
+	for i, row := range d.rows {
+		values[i] = row[2].Value.(float64)
+	}
+	return values
 }
 
 // Benchmark tests
