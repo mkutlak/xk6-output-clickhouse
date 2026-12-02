@@ -2,7 +2,7 @@ module github.com/mkutlak/xk6-output-clickhouse
 
 go 1.26.4
 
-toolchain go1.26.10
+toolchain go1.26.11
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.50.0
