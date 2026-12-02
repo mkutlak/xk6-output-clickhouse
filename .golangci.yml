@@ -81,9 +81,7 @@ linters:
 
     gosec:
       excludes:
-        - G101
         - G115 # integer overflow conversion: parsed values are bounded by strconv bit sizes
-        - G117 # exported struct field matches secret pattern: false positive for config fields
 
     staticcheck:
       checks:
