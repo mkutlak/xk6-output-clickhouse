@@ -125,6 +125,7 @@ k6 samples → AddMetricSamples (k6's output.SampleBuffer) → PeriodicFlusher c
 ## Gotchas
 
 - Commits follow Conventional Commits; semantic-release (`.releaserc.json`) derives the version: `feat`→minor, `fix`/`perf`/`refactor`→patch, `docs(README)`→patch (other `docs` scopes release nothing), `chore`/`ci`/`test`/`style`→no release. Breaking changes bump **minor**, not major, while pre-1.0 — the v0.6.0 CHANGELOG entry documents exactly this for the k6 v2 migration.
+- Dependabot titles Go-module and Docker bumps `fix(deps)` / `fix(docker)` (`.github/dependabot.yml`) so that each one cuts a patch release and a new image, test-only bumps included; GitHub Actions bumps stay `chore(ci)` and release nothing.
 - Adding a config option means updating the `options` table in `config.go` *and* the Options table in `docs/configuration.md` by hand — nothing enforces they stay in sync.
 - `config.go` reads env vars from `params.Environment` (a map passed into `New`), not `os.Getenv` — config tests build that map directly, so they don't need `t.Setenv` and freely use `t.Parallel()`.
 - Bumping `.xk6-version` needs no other file changes: `Makefile`, `ci.yaml`'s build-check job and `main.yaml`'s image build all read the file directly. README's quickstart intentionally hardcodes `xk6@latest`, with its own note to pin a tag for reproducible builds.
