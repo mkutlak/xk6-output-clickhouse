@@ -12,6 +12,7 @@ k6
 *.out
 bin/
 tests/
+docker-logs.txt
 
 # Go workspace
 go.work
