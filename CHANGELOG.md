@@ -1,3 +1,23 @@
+## [0.7.2](https://github.com/mkutlak/xk6-output-clickhouse/compare/v0.7.1...v0.7.2) (2026-12-02)
+
+### Bug Fixes
+
+* bound each insert attempt to 30 seconds ([1f38fee](https://github.com/mkutlak/xk6-output-clickhouse/commit/1f38fee9fe10ed00109dc1cd075771f3d569c2a9))
+* bound start-up to 30 seconds ([2643b63](https://github.com/mkutlak/xk6-output-clickhouse/commit/2643b63a5e63a1c6d16779a8bf208376e37a948d))
+* do not drop a row when the attempt ran out of time ([fde826b](https://github.com/mkutlak/xk6-output-clickhouse/commit/fde826b7fcebd8825e9176f435febe4d5a50d0d3))
+* drop only the row the driver rejects ([e6de5fe](https://github.com/mkutlak/xk6-output-clickhouse/commit/e6de5febb39657a4e65597102e2a6214d1c325ad))
+* keep a batch the server rejects for too many parts ([52cb2a6](https://github.com/mkutlak/xk6-output-clickhouse/commit/52cb2a6ecbe26800fb5dd84b9e7bb1cf52e65327))
+* partition the simple schema by month ([7671775](https://github.com/mkutlak/xk6-output-clickhouse/commit/767177566b4c8bb9f8abe38a1b7c77cfd0baa837))
+* reject an address without a port at startup ([f4eb5bd](https://github.com/mkutlak/xk6-output-clickhouse/commit/f4eb5bdccf04445b318c2858884b6c06cd4e25a9))
+* replay only the parts-limit rejection, not the partitions limit ([54d1c76](https://github.com/mkutlak/xk6-output-clickhouse/commit/54d1c76f3e23a52e04eb3aeb30f3fba85c1ea929))
+* report a batch as processed only after its commit succeeds ([4fcd957](https://github.com/mkutlak/xk6-output-clickhouse/commit/4fcd9577fc56c84935cbdcd66fb6c3c5a8f03ff1))
+* warn about the plaintext port only when it is the port ([92f8226](https://github.com/mkutlak/xk6-output-clickhouse/commit/92f82266402c9f1c5a3e80d17f92225c26b84c42))
+
+### Documentation
+
+* fix a broken anchor and document identifier rules and optional tooling ([d4d9518](https://github.com/mkutlak/xk6-output-clickhouse/commit/d4d95185a0fd4a9ad47392a5020f415ccb53dafd))
+* note which error 252 rejection is replayed ([867fddd](https://github.com/mkutlak/xk6-output-clickhouse/commit/867fddd791cd1556674195fc2a86c4f38d99f8a1))
+
 ## [0.7.1](https://github.com/mkutlak/xk6-output-clickhouse/compare/v0.7.0...v0.7.1) (2026-12-02)
 
 ### Bug Fixes
