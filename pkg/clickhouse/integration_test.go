@@ -55,6 +55,7 @@ func TestIntegration(t *testing.T) {
 		require.NoError(t, out.Stop())
 
 		db := openVerifyDB(t, endpoint, dbName)
+		assert.Equal(t, uint64(1), countRows(t, db, tableName), "one sample written, so exactly one row")
 
 		var metricName string
 		var value float64
@@ -93,22 +94,28 @@ func TestIntegration(t *testing.T) {
 		db := openVerifyDB(t, endpoint, dbName)
 		ctx := context.Background()
 
+		t.Run("each sample is written exactly once", func(t *testing.T) {
+			assert.Equal(t, uint64(2), countRows(t, db, tableName), "tagged and bare samples, so exactly two rows")
+		})
+
 		t.Run("tagged sample maps to typed columns", func(t *testing.T) {
 			var (
 				metricType string
 				testID     string
+				buildID    uint32
 				status     uint16
 				method     string
 				checkName  string
 				extraTags  map[string]string
 			)
 			require.NoError(t, db.QueryRowContext(ctx, fmt.Sprintf(
-				"SELECT metric_type, testid, status, method, check_name, extra_tags FROM %s WHERE metric = 'compat_counter'",
+				"SELECT metric_type, testid, build_id, status, method, check_name, extra_tags FROM %s WHERE metric = 'compat_counter'",
 				tableName,
-			)).Scan(&metricType, &testID, &status, &method, &checkName, &extraTags))
+			)).Scan(&metricType, &testID, &buildID, &status, &method, &checkName, &extraTags))
 
 			assert.Equal(t, "counter", metricType)
 			assert.Equal(t, "run-1", testID)
+			assert.Equal(t, uint32(42), buildID)
 			assert.Equal(t, uint16(200), status)
 			assert.Equal(t, "GET", method)
 			assert.Equal(t, "status is 200", checkName)
@@ -150,6 +157,7 @@ func TestIntegration(t *testing.T) {
 		require.NoError(t, out.Stop())
 
 		db := openVerifyDB(t, endpoint, dbName)
+		assert.Equal(t, uint64(1), countRows(t, db, tableName), "one sample written, so exactly one row")
 
 		var metricName string
 		var value float64
@@ -169,4 +177,15 @@ func openVerifyDB(t *testing.T, endpoint, dbName string) *sql.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db
+}
+
+// countRows returns the number of rows in table, so tests can assert that
+// samples are written exactly once rather than only that one row matches.
+func countRows(t *testing.T, db *sql.DB, table string) uint64 {
+	t.Helper()
+	var n uint64
+	require.NoError(t, db.QueryRowContext(context.Background(),
+		fmt.Sprintf("SELECT count() FROM %s", table),
+	).Scan(&n))
+	return n
 }
