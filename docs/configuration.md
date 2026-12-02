@@ -117,7 +117,14 @@ and never writes the same sample twice. Failures can still lose samples:
   retried on the next flush.
 - Commit errors are ambiguous (the batch may already be persisted
   server-side), so they're never retried or re-buffered — the batch is
-  dropped rather than risk a duplicate.
+  dropped rather than risk a duplicate. One rejection is the exception: when
+  the server refuses the insert because the table has too many parts
+  (ClickHouse error 252), it checks that limit before writing anything, so the
+  batch is kept in the buffer and retried on the next flush like a pre-commit
+  failure. This holds for the MergeTree-family tables the output creates; with
+  a user-managed Distributed table that inserts synchronously into several
+  shards, a shard that already accepted its part keeps it, so a replay can
+  duplicate those rows.
 - Conversion errors drop only the bad sample; the rest of the batch commits.
 - If retries are exhausted and `bufferEnabled=true` (default), the batch is
   kept in memory (`bufferMaxSamples` cap, `bufferDropPolicy` on overflow) and

@@ -94,7 +94,7 @@ k6 samples → AddMetricSamples (k6's output.SampleBuffer) → PeriodicFlusher c
         BeginTx is a no-op, Prepare = PrepareBatch, Exec per row = client-side Append (buffers
         locally), and Commit = Send — the only step that ships rows to ClickHouse
   → on failure: non-commit errors are kept in pending (trimmed to BufferMaxSamples via bound()) for the next flush, minus a row the driver rejected outright, which `write` drops and counts;
-    commit errors are ambiguous (data may already be persisted) and are neither retried nor re-buffered
+    commit errors are ambiguous (data may already be persisted) and are neither retried nor re-buffered, except a TOO_MANY_PARTS rejection (code 252), which stores nothing and is buffered like a non-commit error
   → on Stop: stop the flusher, drain pending once with a fresh bounded context, close the DB connection
 ```
 
@@ -102,7 +102,7 @@ k6 samples → AddMetricSamples (k6's output.SampleBuffer) → PeriodicFlusher c
 
 - **No internal locking around flush** — k6's `PeriodicFlusher` invokes `flush` on a single goroutine, one call at a time, so there is no flush mutex, WaitGroup, or RWMutex in this package
 - **No object pooling** — `TagSet.Map()` already returns a fresh map per sample; rows are plain slices allocated per flush
-- **Commit errors are ambiguous, not retried** — delivery is at-most-once: a batch is never re-sent, so it can never be duplicated, but an ambiguous `Commit()` failure can lose that whole batch rather than risk inserting it twice
+- **Commit errors are ambiguous, not retried** — delivery is at-most-once: a batch is never re-sent, so it can never be duplicated, but an ambiguous `Commit()` failure can lose that whole batch rather than risk inserting it twice. The one exception is a `TOO_MANY_PARTS` rejection (code 252, `codeTooManyParts`): the server checks the parts limit before writing any part, so `insertRows` returns a plain error and the batch is buffered, not retried within the flush; no other code gets this treatment
 - **`isRetryableError` has a narrow scope** — only `io.EOF`/`io.ErrUnexpectedEOF`, `driver.ErrBadConn` (stale pooled connection), `net.Error`, and a few message substrings (connection refused/reset, i/o timeout, no such host, network unreachable, broken pipe) are retried; any other pre-commit error (e.g. a bad query) skips retry immediately but is still buffered like any other flush failure — except a non-retryable failure of a single row's Exec, which drops that row (counted in `dropped`) and buffers the rest
 - **Every insert attempt has a 30s deadline** (`insertTimeout`, set in `insertRows`) — without a context deadline clickhouse-go waits 5 minutes on a read and sets no write deadline, so a hung server would stall flushes and `Stop`; the limit is per attempt, so each retry gets the full budget (the `Stop` drain is still capped overall by `drainTimeout`). It covers `Commit` too — the std driver reuses the `PrepareContext` context for the send — so a commit still running at 30s becomes a commit error. A timed-out attempt is retried because `context.DeadlineExceeded` satisfies `net.Error`
 - **Samples are converted once per flush** — only the database write (`insertRows`) is retried; a converted row is never re-converted

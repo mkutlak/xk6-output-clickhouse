@@ -471,6 +471,52 @@ func TestFlush_CommitErrorIsNotBuffered(t *testing.T) {
 	assert.Equal(t, int32(2), fake.commits.Load())
 }
 
+// TestFlush_TooManyPartsIsBuffered: the server checks the parts limit before it
+// writes anything, so that rejection is not ambiguous. The batch is kept for
+// the next flush, not retried within this one, and not sent twice.
+func TestFlush_TooManyPartsIsBuffered(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{commitErr: &clickhouse.Exception{Code: 252, Message: "Too many parts"}}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
+	o.flush()
+
+	assert.Len(t, o.pending, 2, "a rejected batch is kept for the next flush")
+	assert.Equal(t, int32(1), fake.commits.Load(), "the parts limit does not clear within a backoff")
+	assert.Zero(t, o.stats.uncommitted)
+	assert.Zero(t, o.stats.retries)
+	assert.Zero(t, o.stats.dropped)
+	assert.Zero(t, o.stats.written)
+	assert.False(t, fake.committed.Load(), "nothing was committed")
+
+	fake.commitErr = nil
+	o.flush()
+	assert.Empty(t, o.pending)
+	assert.True(t, fake.committed.Load())
+	assert.Equal(t, int32(2), fake.commits.Load())
+	assert.Equal(t, uint64(2), o.stats.written, "the kept batch is sent once")
+}
+
+// TestFlush_OtherServerExceptionIsNotBuffered: only the parts limit is known to
+// reject before writing; any other server exception stays ambiguous.
+func TestFlush_OtherServerExceptionIsNotBuffered(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeDB{commitErr: &clickhouse.Exception{Code: 241, Message: "Memory limit exceeded"}}
+	o := newTestOutput(t)
+	useFakeDB(t, o, fake)
+
+	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
+	o.flush()
+
+	assert.Empty(t, o.pending)
+	assert.Equal(t, uint64(2), o.stats.uncommitted)
+	assert.Zero(t, o.stats.retries)
+}
+
 func TestFlush_BufferOverflowDropsSamples(t *testing.T) {
 	t.Parallel()
 

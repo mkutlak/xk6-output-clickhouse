@@ -168,6 +168,54 @@ func TestIntegration(t *testing.T) {
 		assert.Equal(t, "custom_metric", metricName)
 		assert.Equal(t, 9.5, value)
 	})
+
+	// The server checks the parts limit before it writes any part, so a batch
+	// it rejects with TOO_MANY_PARTS (252) is certainly not stored and must be
+	// kept for the next flush rather than treated as an ambiguous commit.
+	t.Run("too many parts keeps the batch", func(t *testing.T) {
+		const dbName, tableName = "itest_parts", "samples"
+
+		arg := fmt.Sprintf("%s?database=%s&table=%s&user=%s&password=%s&pushInterval=1h&skipSchemaCreation=true",
+			endpoint, dbName, tableName, testUsername, testPassword)
+		o, err := New(output.Params{Logger: newTestLogger(t), ConfigArgument: arg})
+		require.NoError(t, err)
+		out := o.(*clickhouseOutput)
+
+		db := openVerifyDB(t, endpoint, testDatabase)
+		ctx := context.Background()
+		_, err = db.ExecContext(ctx, "CREATE DATABASE "+escapeIdentifier(dbName))
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, simpleSchema{}.CreateTable(out.table)+
+			"SETTINGS parts_to_throw_insert = 1, parts_to_delay_insert = 1")
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, "SYSTEM STOP MERGES "+out.table)
+		require.NoError(t, err)
+
+		// The 1h push interval keeps the periodic flusher quiet, so flush runs only here.
+		require.NoError(t, out.Start())
+
+		out.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1)})
+		out.flush()
+		require.Empty(t, out.pending)
+		require.Equal(t, uint64(1), countRows(t, db, out.table))
+
+		out.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 2, 3)})
+		out.flush()
+		assert.Len(t, out.pending, 2, "a batch rejected before it was written is kept for the next flush")
+		assert.Zero(t, out.stats.uncommitted, "a rejected batch is not an ambiguous commit")
+		assert.Equal(t, uint64(1), out.stats.flushFailures)
+		assert.Equal(t, uint64(1), countRows(t, db, out.table), "the rejected batch stored nothing")
+
+		_, err = db.ExecContext(ctx, "ALTER TABLE "+out.table+
+			" MODIFY SETTING parts_to_throw_insert = 3000, parts_to_delay_insert = 1000")
+		require.NoError(t, err)
+
+		out.flush()
+		assert.Empty(t, out.pending)
+		assert.Equal(t, uint64(3), countRows(t, db, out.table), "the kept batch is stored once: nothing lost, nothing duplicated")
+		assert.Equal(t, uint64(3), out.stats.written)
+		require.NoError(t, out.Stop())
+	})
 }
 
 // openVerifyDB opens a connection to dbName on endpoint for assertions.
