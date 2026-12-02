@@ -491,12 +491,18 @@ func bound(samples []metrics.Sample, limit int, policy string) (kept []metrics.S
 	}
 }
 
+// codeTooManyParts is ClickHouse's TOO_MANY_PARTS. The server checks the parts
+// limit before it writes any part, so this one commit rejection stores nothing.
+const codeTooManyParts = 252
+
 // insertRows inserts rows in a single transaction.
 //
 // Delivery semantics: at-most-once. Rows are shipped to ClickHouse only by
 // Commit(); a failure there is ambiguous (the batch may already be
 // persisted), so commitError is never retried or re-buffered. The batch is
-// therefore never duplicated, but an ambiguous commit can lose it.
+// therefore never duplicated, but an ambiguous commit can lose it. The one
+// exception is a TOO_MANY_PARTS rejection: nothing was stored, so it is a
+// plain error that flush buffers for the next flush.
 func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	if o.db == nil {
 		return errNotStarted
@@ -540,6 +546,9 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	}
 
 	if err := tx.Commit(); err != nil {
+		if exc, ok := errors.AsType[*clickhouse.Exception](err); ok && exc.Code == codeTooManyParts {
+			return fmt.Errorf("batch rejected before it was written: %w", err)
+		}
 		return &commitError{err: err}
 	}
 	o.stats.written += uint64(len(rows))
