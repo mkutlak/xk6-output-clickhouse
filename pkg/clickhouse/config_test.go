@@ -741,6 +741,15 @@ func TestParseConfig_OutArgumentErrorHasPrefix(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid --out argument: address path must be a single database segment")
 }
 
+func TestParseConfig_PortlessAddressIsRejected(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseConfig(output.Params{ConfigArgument: "dbhost"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid configuration")
+	assert.Contains(t, err.Error(), "must be host:port")
+}
+
 // FuzzApplyArgument guards that applying a DSN never echoes its password in an
 // error, whatever reserved characters the password carries unencoded.
 func FuzzApplyArgument(f *testing.F) {
@@ -775,6 +784,10 @@ func TestConfig_Validate(t *testing.T) {
 		errorContains string
 	}{
 		{"empty addr", func(c *config) { c.Addr = "" }, "address is required"},
+		{"addr without port", func(c *config) { c.Addr = "dbhost" }, `invalid clickhouse address "dbhost": must be host:port`},
+		{"addr with empty port", func(c *config) { c.Addr = "dbhost:" }, `invalid clickhouse address "dbhost:": must be host:port`},
+		{"bracketed IPv6 without port", func(c *config) { c.Addr = "[::1]" }, `invalid clickhouse address "[::1]": must be host:port`},
+		{"addr with too many colons", func(c *config) { c.Addr = "a:b:c" }, `invalid clickhouse address "a:b:c": must be host:port`},
 		{"empty user", func(c *config) { c.User = "" }, "user is required"},
 		{"empty database", func(c *config) { c.Database = "" }, "database name is required"},
 		{"invalid database", func(c *config) { c.Database = "bad-name!" }, "invalid database name"},
@@ -821,6 +834,9 @@ func TestConfig_Validate(t *testing.T) {
 		mutate func(c *config)
 	}{
 		{"default config", func(*config) {}},
+		{"bracketed IPv6 with port", func(c *config) { c.Addr = "[::1]:9000" }},
+		{"non-default port", func(c *config) { c.Addr = "dbhost:9440" }},
+		{"empty host", func(c *config) { c.Addr = ":9000" }},
 		{"retry attempts at cap", func(c *config) { c.RetryAttempts = maxRetryAttempts }},
 		{"zero max delay when retries disabled", func(c *config) {
 			c.RetryAttempts = 0

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -124,6 +125,11 @@ type config struct {
 func (c config) validate() error {
 	if c.Addr == "" {
 		return fmt.Errorf("clickhouse address is required")
+	}
+
+	// The driver adds no default port, so a portless address would only fail at Start.
+	if _, port, err := net.SplitHostPort(c.Addr); err != nil || port == "" {
+		return fmt.Errorf("invalid clickhouse address %q: must be host:port (the native port is 9000 by default)", c.Addr)
 	}
 
 	if c.User == "" {
