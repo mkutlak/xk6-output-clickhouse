@@ -1,3 +1,10 @@
+## [0.7.3](https://github.com/mkutlak/xk6-output-clickhouse/compare/v0.7.2...v0.7.3) (2026-12-02)
+
+### Bug Fixes
+
+* keep password fragments out of DSN option errors ([ce70a65](https://github.com/mkutlak/xk6-output-clickhouse/commit/ce70a65266e6f2796cbdc92cb7d7c2b94bc77280))
+* say in the malformed DSN error which '@' must be encoded ([8ce0ba4](https://github.com/mkutlak/xk6-output-clickhouse/commit/8ce0ba4042e1e7395656ff0f069596e4c4648d30))
+
 ## [0.7.2](https://github.com/mkutlak/xk6-output-clickhouse/compare/v0.7.1...v0.7.2) (2026-12-02)
 
 ### Bug Fixes
