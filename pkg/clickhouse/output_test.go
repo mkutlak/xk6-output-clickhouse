@@ -251,6 +251,8 @@ func TestIsRetryableError(t *testing.T) {
 		{"broken pipe", errors.New("write: broken pipe"), true},
 		{"data validation error is not retryable", errors.New("invalid data type for column"), false},
 		{"net.Error", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, true},
+		// An attempt cut off by insertTimeout must be retried with a fresh deadline.
+		{"deadline exceeded", fmt.Errorf("failed to prepare statement: %w", context.DeadlineExceeded), true},
 		{"commitError is not retryable", &commitError{err: errors.New("connection lost during commit")}, false},
 		{
 			"wrapped commitError is not retryable",
@@ -405,6 +407,8 @@ func TestFlush_ReplaysPendingAfterRecovery(t *testing.T) {
 
 	assert.Empty(t, o.pending)
 	assert.Equal(t, []float64{1, 2, 3}, fake.values())
+	assert.Equal(t, int32(1), fake.commits.Load(), "one batch, committed once")
+	assert.True(t, fake.committed.Load())
 	assert.Equal(t, uint64(3), o.stats.written)
 	assert.Equal(t, uint64(1), o.stats.flushFailures)
 	assert.Zero(t, o.stats.dropped)
@@ -710,7 +714,7 @@ type fakeDB struct {
 	mu        sync.Mutex
 	beginErrs []error // returned by successive Begin calls; Begin succeeds once empty
 	rows      [][]driver.NamedValue
-	deadline  time.Time // the context deadline of the last ExecContext, zero if none
+	deadline  time.Time // the context deadline of the last PrepareContext, zero if none
 }
 
 func (d *fakeDB) Connect(context.Context) (driver.Conn, error) { return d, nil }
@@ -738,6 +742,15 @@ func (d *fakeDB) Begin() (driver.Tx, error) {
 	return d, nil
 }
 
+// PrepareContext records the deadline here because clickhouse-go applies the
+// Prepare context to the whole batch, Commit included.
+func (d *fakeDB) PrepareContext(ctx context.Context, _ string) (driver.Stmt, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deadline, _ = ctx.Deadline()
+	return d, nil
+}
+
 func (d *fakeDB) Commit() error {
 	d.commits.Add(1)
 	if d.commitErr != nil {
@@ -747,14 +760,13 @@ func (d *fakeDB) Commit() error {
 	return nil
 }
 
-func (d *fakeDB) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+func (d *fakeDB) ExecContext(_ context.Context, args []driver.NamedValue) (driver.Result, error) {
 	if d.cancel != nil {
 		d.cancel()
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.rows = append(d.rows, args)
-	d.deadline, _ = ctx.Deadline()
 	return driver.RowsAffected(1), nil
 }
 
