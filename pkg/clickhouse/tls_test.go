@@ -257,6 +257,10 @@ func TestLogTLSStatus(t *testing.T) {
 			wantWarnings: []string{"TLS is enabled but using port 9000"},
 		},
 		{
+			name:      "TLS port with 9000 elsewhere in the address",
+			configArg: "[2001:db8::9000:1]:9440?tlsEnabled=true",
+		},
+		{
 			name: "InsecureSkipVerify with CA and serverName configured",
 			configArg: "clickhouse.example.com:9440?" + url.Values{
 				"tlsEnabled":            {"true"},
@@ -266,7 +270,7 @@ func TestLogTLSStatus(t *testing.T) {
 			}.Encode(),
 			wantWarnings: []string{
 				"Certificate verification is DISABLED",
-				"the configured CA file and serverName are ignored",
+				"not checked against the configured CA file or serverName (serverName is still sent as SNI)",
 			},
 		},
 	}

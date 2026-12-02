@@ -218,16 +218,16 @@ func (o *clickhouseOutput) logTLSStatus() {
 	}
 
 	// Warn if using the plaintext native port 9000 with TLS (should be 9440).
-	if strings.Contains(o.config.Addr, ":9000") {
+	if strings.HasSuffix(o.config.Addr, ":9000") {
 		o.logger.Warn("TLS is enabled but using port 9000. Consider using port 9440 for secure connections.")
 	}
 
 	if o.config.TLS.InsecureSkipVerify {
 		o.logger.Warn("TLS enabled with InsecureSkipVerify=true. Certificate verification is DISABLED. This is insecure and should only be used for testing.")
-		// With verification disabled, RootCAs and ServerName are not consulted —
-		// warn so the user isn't misled into thinking the CA/SNI is enforced.
+		// With verification disabled the certificate is checked against neither
+		// RootCAs nor ServerName; ServerName is still sent as SNI.
 		if o.config.TLS.CAFile != "" || o.config.TLS.ServerName != "" {
-			o.logger.Warn("InsecureSkipVerify=true overrides certificate verification: the configured CA file and serverName are ignored.")
+			o.logger.Warn("InsecureSkipVerify=true disables certificate verification: the server certificate is not checked against the configured CA file or serverName (serverName is still sent as SNI).")
 		}
 		return
 	}

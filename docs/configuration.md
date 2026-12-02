@@ -85,8 +85,9 @@ K6_CLICKHOUSE_TLS_ENABLED=true k6 run --out xk6-clickhouse script.js`.
 - **TLS**: cert/key/CA files without `tlsEnabled=true` are ignored (with a
   warning) — they don't implicitly enable TLS. Cert and key must be set
   together, and are read/parsed at startup, so a bad file fails before the
-  test runs. `tlsInsecureSkipVerify=true` also ignores the CA file and
-  `serverName`.
+  test runs. With `tlsInsecureSkipVerify=true` the server certificate is
+  not checked against the CA file or `serverName`; `serverName` is still
+  sent as SNI.
 - **Retry**: `retryAttempts` > 100 is rejected. With retries enabled and a
   non-zero `retryDelay`, `retryMaxDelay` must be positive and `>= retryDelay`.
 - **Buffer**: `bufferMaxSamples` must be positive when `bufferEnabled=true`.
