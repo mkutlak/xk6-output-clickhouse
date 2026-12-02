@@ -61,6 +61,14 @@ func TestSchema_Generic(t *testing.T) {
 	}
 }
 
+func TestSimpleSchema_CreateTable(t *testing.T) {
+	t.Parallel()
+
+	ddl := simpleSchema{}.CreateTable("k6.samples")
+	assert.Contains(t, ddl, "PARTITION BY toYYYYMM(timestamp)")
+	assert.NotContains(t, ddl, "toYYYYMMDD")
+}
+
 func TestSimpleSchema_Row(t *testing.T) {
 	t.Parallel()
 

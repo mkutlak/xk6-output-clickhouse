@@ -22,7 +22,7 @@ func (simpleSchema) CreateTable(table string) string {
 			value Float64,
 			tags Map(String, String)
 		) ENGINE = MergeTree()
-		PARTITION BY toYYYYMMDD(timestamp)
+		PARTITION BY toYYYYMM(timestamp)
 		ORDER BY (metric, timestamp)
 	`, table)
 }
