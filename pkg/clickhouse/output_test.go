@@ -477,7 +477,7 @@ func TestFlush_CommitErrorIsNotBuffered(t *testing.T) {
 func TestFlush_TooManyPartsIsBuffered(t *testing.T) {
 	t.Parallel()
 
-	fake := &fakeDB{commitErr: &clickhouse.Exception{Code: 252, Message: "Too many parts"}}
+	fake := &fakeDB{commitErr: &clickhouse.Exception{Code: 252, Message: "Too many parts (301 with average size of 1.16 KiB) in table 'k6.samples'"}}
 	o := newTestOutput(t)
 	useFakeDB(t, o, fake)
 
@@ -501,20 +501,31 @@ func TestFlush_TooManyPartsIsBuffered(t *testing.T) {
 }
 
 // TestFlush_OtherServerExceptionIsNotBuffered: only the parts limit is known to
-// reject before writing; any other server exception stays ambiguous.
+// reject before writing; any other server exception stays ambiguous. That
+// includes the partitions-per-block limit, which shares the code but would
+// fail again on every replay.
 func TestFlush_OtherServerExceptionIsNotBuffered(t *testing.T) {
 	t.Parallel()
 
-	fake := &fakeDB{commitErr: &clickhouse.Exception{Code: 241, Message: "Memory limit exceeded"}}
-	o := newTestOutput(t)
-	useFakeDB(t, o, fake)
+	for _, exc := range []*clickhouse.Exception{
+		{Code: 241, Message: "Memory limit exceeded"},
+		{Code: 252, Message: "Too many partitions for single INSERT block (more than 100)"},
+	} {
+		t.Run(exc.Message, func(t *testing.T) {
+			t.Parallel()
 
-	o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
-	o.flush()
+			fake := &fakeDB{commitErr: exc}
+			o := newTestOutput(t)
+			useFakeDB(t, o, fake)
 
-	assert.Empty(t, o.pending)
-	assert.Equal(t, uint64(2), o.stats.uncommitted)
-	assert.Zero(t, o.stats.retries)
+			o.AddMetricSamples([]metrics.SampleContainer{makeSamples(t, 1, 2)})
+			o.flush()
+
+			assert.Empty(t, o.pending)
+			assert.Equal(t, uint64(2), o.stats.uncommitted)
+			assert.Zero(t, o.stats.retries)
+		})
+	}
 }
 
 func TestFlush_BufferOverflowDropsSamples(t *testing.T) {

@@ -124,8 +124,8 @@ and never writes the same sample twice. Failures can still lose samples:
   dropped rather than risk a duplicate. One rejection is the exception: when
   the server refuses the insert because the table has too many parts
   (ClickHouse error 252), it checks that limit before writing anything, so the
-  batch is kept in the buffer and retried on the next flush like a pre-commit
-  failure. This holds for the MergeTree-family tables the output creates; with
+  batch is handled like a pre-commit failure and kept in the buffer for the
+  next flush. This holds for the MergeTree-family tables the output creates; with
   a user-managed Distributed table that inserts synchronously into several
   shards, a shard that already accepted its part keeps it, so a replay can
   duplicate those rows.

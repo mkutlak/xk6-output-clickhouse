@@ -500,7 +500,12 @@ func bound(samples []metrics.Sample, limit int, policy string) (kept []metrics.S
 
 // codeTooManyParts is ClickHouse's TOO_MANY_PARTS. The server checks the parts
 // limit before it writes any part, so this one commit rejection stores nothing.
-const codeTooManyParts = 252
+// The code is shared with "Too many partitions for single INSERT block", which
+// a replay can never get past, hence the message prefix.
+const (
+	codeTooManyParts = 252
+	msgTooManyParts  = "Too many parts"
+)
 
 // insertRows inserts rows in a single transaction.
 //
@@ -553,7 +558,7 @@ func (o *clickhouseOutput) insertRows(ctx context.Context, rows [][]any) error {
 	}
 
 	if err := tx.Commit(); err != nil {
-		if exc, ok := errors.AsType[*clickhouse.Exception](err); ok && exc.Code == codeTooManyParts {
+		if exc, ok := errors.AsType[*clickhouse.Exception](err); ok && exc.Code == codeTooManyParts && strings.HasPrefix(exc.Message, msgTooManyParts) {
 			return fmt.Errorf("batch rejected before it was written: %w", err)
 		}
 		return &commitError{err: err}
