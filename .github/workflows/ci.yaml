@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - 'Dockerfile'
+      - '.dockerignore'
       - 'docker-compose.yml'
       - 'Makefile'
       - '.xk6-version'
@@ -20,7 +21,9 @@ on:
       - 'register.go'
       - 'go.mod'
       - 'go.sum'
+      - '.releaserc.json'
       - '.github/workflows/ci.yaml'
+      - '.github/workflows/main.yaml'
       - '.github/workflows/validate.yaml'
   workflow_dispatch:
 
