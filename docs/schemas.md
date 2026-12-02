@@ -13,11 +13,19 @@ CREATE TABLE IF NOT EXISTS k6.samples (
     value Float64,
     tags Map(String, String)
 ) ENGINE = MergeTree()
-PARTITION BY toYYYYMMDD(timestamp)
+PARTITION BY toYYYYMM(timestamp)
 ORDER BY (metric, timestamp)
 ```
 
 All tags stored in a `Map` column — query with `tags['name']` syntax.
+
+Tables created by earlier versions keep their daily partitions, because schema
+creation never alters an existing table. To move to monthly partitions, write to
+a new table. The simple schema sets no TTL; to expire old data, add one yourself:
+
+```sql
+ALTER TABLE k6.samples MODIFY TTL toDateTime(timestamp) + INTERVAL 365 DAY;
+```
 
 ## Compatible Schema
 
@@ -136,14 +144,15 @@ WHERE table = 'samples' AND is_done = 0;
 
 ## Schema Comparison
 
-| Feature     | Simple           | Compatible             |
-| ----------- | ---------------- | ---------------------- |
-| Columns     | 4                | 21                     |
-| Tag storage | All in Map       | Extracted + extra_tags |
-| Compression | Default          | CODEC chains           |
-| TTL         | None             | 365 days               |
-| Query style | `tags['method']` | `method`               |
-| Best for    | Flexibility      | Analytics              |
+| Feature      | Simple           | Compatible             |
+| ------------ | ---------------- | ---------------------- |
+| Columns      | 4                | 21                     |
+| Tag storage  | All in Map       | Extracted + extra_tags |
+| Compression  | Default          | CODEC chains           |
+| Partitioning | Monthly          | Monthly                |
+| TTL          | None             | 365 days               |
+| Query style  | `tags['method']` | `method`               |
+| Best for     | Flexibility      | Analytics              |
 
 To use the compatible schema, set `schemaMode=compatible`:
 
