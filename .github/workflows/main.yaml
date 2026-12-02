@@ -69,11 +69,11 @@ jobs:
           # The preset stays on v9: v10 needs conventional-changelog-writer@9, but
           # @semantic-release/release-notes-generator 14.x still ships writer@8.
           extra_plugins: |
-            @semantic-release/commit-analyzer
-            @semantic-release/release-notes-generator
-            @semantic-release/changelog
-            @semantic-release/git
-            @semantic-release/github
+            @semantic-release/commit-analyzer@13.0.1
+            @semantic-release/release-notes-generator@14.1.1
+            @semantic-release/changelog@7.0.0
+            @semantic-release/git@11.0.1
+            @semantic-release/github@12.0.11
             conventional-changelog-conventionalcommits@9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
