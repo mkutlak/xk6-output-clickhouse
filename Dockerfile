@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --with ${MODULE_NAME}=. \
     --output /build/k6
 
-FROM alpine:3.24
+FROM alpine:3.25
 LABEL org.opencontainers.image.title="xk6-output-clickhouse" \
     org.opencontainers.image.description="k6 with ClickHouse output extension" \
     org.opencontainers.image.source="https://github.com/mkutlak/xk6-output-clickhouse"
